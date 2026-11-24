@@ -579,7 +579,8 @@ mod tests {
                 tags TEXT NOT NULL DEFAULT '[]',
                 use_count INTEGER NOT NULL DEFAULT 0,
                 is_external INTEGER NOT NULL DEFAULT 0,
-                pinned_order INTEGER NOT NULL DEFAULT 0
+                pinned_order INTEGER NOT NULL DEFAULT 0,
+                note TEXT NOT NULL DEFAULT ''
             )",
             [],
         )
@@ -641,6 +642,7 @@ mod tests {
             is_external: false,
             pinned_order: 0,
             file_preview_exists: true,
+            note: String::new(),
         };
 
         let conn_arc = Arc::new(Mutex::new(conn));

@@ -1521,6 +1521,7 @@ mod search_index_tests {
             is_external: false,
             pinned_order: 0,
             file_preview_exists: true,
+            note: String::new(),
         }
     }
 
