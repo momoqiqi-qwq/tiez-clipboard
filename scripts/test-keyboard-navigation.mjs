@@ -90,3 +90,16 @@ for (const key of ['Escape', 'Enter', 'ArrowUp', 'ArrowDown']) {
   h.cleanup();
 }
 console.log('PASS: category dialog cannot paste, navigate clipboard history or hide the app');
+
+for (const key of ['Enter', ' ']) {
+  for (const nested of [false, true]) {
+    const h = harness(), event = keyEvent(key, nested ? 'svg' : 'BUTTON');
+    event.target.closest = selector => selector === 'button, [role="button"]' ? {} : null;
+    await h.keydown(event);
+    assert.equal(h.copies.length, 0, 'Button activation must not paste the selected clipboard row');
+    assert.equal(event.prevented, false, 'Focused button keeps native activation');
+    assert.equal(event.stopped, false);
+    h.cleanup();
+  }
+}
+console.log('PASS: focused toolbar buttons and nested icons own Enter/Space during clipboard navigation');

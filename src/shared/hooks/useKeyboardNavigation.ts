@@ -90,6 +90,8 @@ export const useKeyboardNavigation = ({
 
       const target = e.target as HTMLElement;
       if (target.closest("dialog[open], .file-sidebar")) return;
+      // Focused buttons own their native activation keys, even with a selected row.
+      if ((e.key === "Enter" || e.key === " ") && target.closest('button, [role="button"]')) return;
       const tagName = target.tagName;
       const isSearchInput = target.classList.contains("search-input");
       const isAnyInput = tagName === "INPUT" || tagName === "TEXTAREA";
