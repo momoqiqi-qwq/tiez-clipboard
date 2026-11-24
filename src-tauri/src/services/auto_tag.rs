@@ -18,11 +18,11 @@ const CATEGORY_PRIORITY: &[&str] = &["apikey", "手机号", "邮箱", "网盘", 
 pub const COMPOSITION_TAGS: &[&str] = &["纯数字", "纯字母", "数字字母"];
 
 /// Shape tags describe *what kind of text* the entry is, independent of the
-/// category/composition buckets above: a long document and an AI prompt are
-/// identified here so they can be filtered ("tag:长文本") instead of hunted for
-/// by keyword. Like composition tags they only group — they never imply
-/// "sensitive" and never trigger encryption.
-pub const SHAPE_TAGS: &[&str] = &["长文本", "AI提示词"];
+/// category/composition buckets above: a long document, an AI prompt and a
+/// pasted folder address are identified here so they can be filtered
+/// ("tag:长文本") instead of hunted for by keyword. Like composition tags they
+/// only group — they never imply "sensitive" and never trigger encryption.
+pub const SHAPE_TAGS: &[&str] = &["长文本", "AI提示词", "文件夹地址"];
 
 /// Content at least this many characters (CJK characters, not bytes) counts as
 /// 长文本. Ordinary clipboard text — a sentence, a token, a path — stays far
@@ -52,6 +52,34 @@ const COMPOSITION_MAX_BYTES: usize = 1000;
 
 /// Shortest content worth bucketing — one or two characters is never a token.
 const COMPOSITION_MIN_CHARS: usize = 3;
+
+/// A pasted path is short. Anything longer is a document that happens to contain
+/// one, and matching it would tag the document.
+const FOLDER_PATH_MAX_CHARS: usize = 1024;
+
+/// First segment of a POSIX-style absolute path that counts as a real location.
+/// A bare "/api/v1/users" is a web route far more often than a folder, so an
+/// unknown root stays untagged — a filter full of false positives is worse than
+/// a filter that misses an exotic mount point.
+const POSIX_ROOTS: &[&str] = &[
+    "home",
+    "Users",
+    "usr",
+    "etc",
+    "var",
+    "opt",
+    "tmp",
+    "mnt",
+    "media",
+    "srv",
+    "root",
+    "Volumes",
+    "private",
+    "Applications",
+    "Library",
+    "workspace",
+    "data",
+];
 
 pub fn is_official_tag(name: &str) -> bool {
     name == "sensitive" || name == "密码" || is_system_tag(name)
@@ -330,6 +358,98 @@ fn looks_like_ai_prompt(trimmed: &str, content_type: &str) -> bool {
     instructions >= 4 || (instructions >= 2 && structure >= 1) || (instructions >= 1 && structure >= 2)
 }
 
+/// Characters that never appear in a Windows path (the shell reserves them),
+/// plus ':' past the drive prefix — only prose writes "C:\notes: see below".
+fn has_reserved_windows_char(text: &str) -> bool {
+    text.chars()
+        .any(|c| matches!(c, '<' | '>' | '"' | '|' | '?' | '*' | ':'))
+}
+
+/// "C:\Users\me\Desktop", "D:/code/app". A bare drive root ("C:\") is a
+/// volume, not a folder address worth grouping.
+fn windows_absolute(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    if bytes.len() < 4 || !bytes[0].is_ascii_alphabetic() || bytes[1] != b':' {
+        return false;
+    }
+    if bytes[2] != b'\\' && bytes[2] != b'/' {
+        return false;
+    }
+    let rest = &text[3..];
+    if has_reserved_windows_char(rest) {
+        return false;
+    }
+    // Needs a name after the separator: "C:\" alone is not a folder address.
+    rest.chars().any(|c| c != '\\' && c != '/')
+}
+
+/// "\\nas\share\docs" (and its forward-slash spelling): a host plus a share,
+/// which is what separates a network address from prose starting with a slash.
+fn unc_absolute(text: &str) -> bool {
+    let rest = match text.strip_prefix(r"\\").or_else(|| text.strip_prefix("//")) {
+        Some(rest) => rest,
+        None => return false,
+    };
+    let mut segments = rest.split(|c: char| c == '\\' || c == '/');
+    let host = segments.next().unwrap_or("");
+    let share = segments.next().unwrap_or("");
+    !host.is_empty()
+        && !share.is_empty()
+        && host
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '$'))
+        && !has_reserved_windows_char(rest)
+}
+
+/// "~/dotfiles/nvim", "/home/me/project/src". Only a root from POSIX_ROOTS is
+/// accepted: a web route ("/api/v1/users") is spelled exactly like a folder, so
+/// an unknown root stays untagged rather than filling the filter with routes.
+fn posix_absolute(text: &str) -> bool {
+    let rest = if let Some(rest) = text.strip_prefix("~/") {
+        rest
+    } else if text.starts_with("//") {
+        // A UNC path, handled by unc_absolute.
+        return false;
+    } else {
+        match text.strip_prefix('/') {
+            Some(rest) => {
+                let root = rest.split('/').next().unwrap_or("");
+                if !POSIX_ROOTS.iter().any(|r| r.eq_ignore_ascii_case(root)) {
+                    return false;
+                }
+                rest
+            }
+            None => return false,
+        }
+    };
+    !rest.is_empty()
+        && !rest.chars().any(|c| {
+            c.is_whitespace() || matches!(c, '<' | '>' | '"' | '|' | '?' | '*' | '\\' | ':')
+        })
+}
+
+/// Is the whole entry a pasted folder address?
+///
+/// Explored via Explorer's "copy as path", a terminal pwd, or a dev tool that
+/// prints a directory. Judged on the entire trimmed content, never on a path
+/// inside a paragraph: a document that merely mentions one is a document.
+fn looks_like_folder_path(text: &str) -> bool {
+    if text.chars().count() > FOLDER_PATH_MAX_CHARS {
+        return false;
+    }
+    // One line, no tabs: a break means prose, a log, or a list of locations.
+    if text.chars().any(|c| c == '\n' || c == '\r' || c == '\t') {
+        return false;
+    }
+    // A scheme makes it a link, not a local folder — "file:///D:/x" included,
+    // since the 网站/网盘 buckets own those.
+    let lower = text.to_ascii_lowercase();
+    if lower.contains("://") || lower.starts_with("file:") {
+        return false;
+    }
+    windows_absolute(text) || unc_absolute(text) || posix_absolute(text)
+}
+
 fn shape_tags(trimmed: &str, content_type: &str) -> Vec<&'static str> {
     let mut tags = Vec::new();
     if is_long_text(trimmed, content_type) {
@@ -337,6 +457,9 @@ fn shape_tags(trimmed: &str, content_type: &str) -> Vec<&'static str> {
     }
     if looks_like_ai_prompt(trimmed, content_type) {
         tags.push("AI提示词");
+    }
+    if looks_like_folder_path(trimmed) {
+        tags.push("文件夹地址");
     }
     tags
 }
@@ -628,6 +751,63 @@ mod tests {
     }
 
     #[test]
+    fn classifies_folder_addresses() {
+        // Windows 盘符路径：Explorer「复制文件地址」出来的形态
+        assert_eq!(tags(r"C:\Users\me\Desktop\tiez", "text"), vec!["文件夹地址"]);
+        assert_eq!(tags("D:/code/app", "text"), vec!["文件夹地址"]);
+        assert_eq!(
+            tags(r"E:\E-Develop-Project\tiez-clipboard-master\src-tauri", "text"),
+            vec!["文件夹地址"]
+        );
+
+        // 带空格、带中文的目录名同样成立
+        assert_eq!(tags(r"C:\Program Files\Notepad++", "text"), vec!["文件夹地址"]);
+        assert_eq!(tags(r"D:\我的 项目", "text"), vec!["文件夹地址"]);
+
+        // UNC 共享：反斜杠和正斜杠两种写法
+        assert_eq!(tags(r"\\nas\share\docs", "text"), vec!["文件夹地址"]);
+        assert_eq!(tags("//nas/share/docs", "text"), vec!["文件夹地址"]);
+
+        // POSIX 绝对路径与家目录
+        assert_eq!(tags("/home/me/project/src", "text"), vec!["文件夹地址"]);
+        assert_eq!(tags("~/dotfiles/nvim", "text"), vec!["文件夹地址"]);
+        assert_eq!(tags("/Volumes/Data/work", "text"), vec!["文件夹地址"]);
+
+        // 只分组，不加密：路径不是密钥
+        assert!(!tags(r"C:\Users\me", "text")
+            .iter()
+            .any(|t| t == "sensitive"));
+    }
+
+    #[test]
+    fn rejects_folder_path_lookalikes() {
+        let no_folder = |content: &str, content_type: &str| {
+            let result = tags(content, content_type);
+            assert!(
+                !result.iter().any(|t| t == "文件夹地址"),
+                "unexpected 文件夹地址 for {:?}: {:?}",
+                content,
+                result
+            );
+        };
+
+        // 网页路由和链接不是本地目录
+        no_folder("/api/v1/users", "text");
+        no_folder("https://example.com/home/me", "url");
+        no_folder("file:///D:/code", "text");
+        // 段落里提到路径：整条内容不是路径
+        no_folder("项目在 D:\\code\\app 目录下，先 npm install 再启动。", "text");
+        no_folder("把文件放到 D 盘根目录，然后重启应用。", "text");
+        // 多行日志：一行一个路径也不合并成一条路径
+        no_folder("C:\\Users\\me\\Desktop\\a.txt\r\nC:\\Users\\me\\Desktop\\b.txt", "text");
+        // 盘符根与相对路径
+        no_folder("C:\\", "text");
+        no_folder("src-tauri/src", "text");
+        no_folder("3/4", "text");
+        no_folder("~/", "text");
+    }
+
+    #[test]
     fn official_tag_detection() {
         assert!(is_official_tag("网站"));
         assert!(is_official_tag("apikey"));
@@ -641,8 +821,10 @@ mod tests {
         // Shape tags are system-owned too: seeded, protected, and re-derived
         assert!(is_official_tag("长文本"));
         assert!(is_official_tag("AI提示词"));
+        assert!(is_official_tag("文件夹地址"));
         assert!(is_system_tag("长文本"));
         assert!(is_system_tag("AI提示词"));
+        assert!(is_system_tag("文件夹地址"));
         assert!(!is_system_tag("sensitive"));
         assert!(!is_official_tag("cd"));
     }

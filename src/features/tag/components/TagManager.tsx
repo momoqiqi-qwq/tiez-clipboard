@@ -20,10 +20,12 @@ interface TagInfo {
 
 // Official tags: seeded/managed by the backend, auto-assigned by content
 // classification, and protected from rename/delete in the UI.
-// The last three are composition tags for content no category tag matched.
+// 纯数字/纯字母/数字字母 are composition tags (content no category tag
+// matched); 长文本/AI提示词/文件夹地址 are shape tags that stack on any entry.
 const OFFICIAL_TAGS = [
     'sensitive', '密码', '网站', '手机号', '邮箱', 'apikey', '网盘',
     '纯数字', '纯字母', '数字字母',
+    '长文本', 'AI提示词', '文件夹地址',
 ];
 const isOfficialTag = (name: string) => OFFICIAL_TAGS.includes(name);
 

@@ -14,7 +14,9 @@ use crate::services::auto_tag::{OFFICIAL_AUTO_TAGS, classify_auto_tags, is_syste
 ///     instead of only the entries captured after the upgrade.
 /// v5: the prompt rule now requires its ask in the opening stretch; v4 had
 ///     already been written by the time that tightened, so it runs again.
-const REALIGNMENT_FLAG: &str = "db.auto_tag_realignment_v5_done";
+/// v6: shape tag 文件夹地址 (pasted folder paths) — history captured before it
+///     existed needs the pass to show up in the tag filter.
+const REALIGNMENT_FLAG: &str = "db.auto_tag_realignment_v6_done";
 
 /// One-time realignment over the entire history: re-run classification with
 /// the current rules, add missing official tags ("sensitive" is the superset

@@ -379,6 +379,28 @@ pub fn run_migrations(conn: &Connection) -> Result<()> {
         conn.execute("INSERT INTO schema_migrations (version) VALUES (17)", [])?;
     }
 
+    // Migration 18: 「文件夹地址」— the third shape tag, for pasted folder paths
+    // (drive letters, UNC shares, POSIX directories). Classification only, never
+    // "sensitive": a path groups entries, it does not encrypt them. History is
+    // re-tagged by the one-off realignment pass, whose flag is bumped in the same
+    // change (see `services::auto_tag_align`).
+    if current_version < 18 {
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS saved_tags (
+                name TEXT PRIMARY KEY,
+                color TEXT
+            )",
+            [],
+        )?;
+        for tag in crate::services::auto_tag::SHAPE_TAGS {
+            let _ = conn.execute(
+                "INSERT OR IGNORE INTO saved_tags (name) VALUES (?1)",
+                params![tag],
+            )?;
+        }
+        conn.execute("INSERT INTO schema_migrations (version) VALUES (18)", [])?;
+    }
+
     Ok(())
 }
 
@@ -560,6 +582,19 @@ mod tombstone_digest_cache_migration_tests {
                 sync_key TEXT PRIMARY KEY,
                 digest TEXT NOT NULL
             );
+            -- Migration 17 alters this table, so the v12 shape has to exist at least
+            -- as far as its columns; the FTS index (migration 12) is skipped here.
+            CREATE TABLE clipboard_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                content TEXT NOT NULL,
+                content_type TEXT NOT NULL,
+                content_hash INTEGER NOT NULL,
+                timestamp INTEGER NOT NULL,
+                source_app TEXT,
+                tags TEXT,
+                is_pinned INTEGER NOT NULL DEFAULT 0,
+                pinned_order INTEGER
+            );
             ",
         )
         .unwrap();
@@ -625,7 +660,7 @@ mod tombstone_digest_cache_migration_tests {
                 row.get(0)
             })
             .unwrap();
-        assert_eq!(max_version, 15);
+        assert_eq!(max_version, 18);
     }
 
     #[test]
@@ -690,7 +725,7 @@ mod tombstone_digest_cache_migration_tests {
                 row.get(0)
             })
             .unwrap();
-        assert_eq!(max_version, 15);
+        assert_eq!(max_version, 18);
         let thirteen: i64 = conn
             .query_row(
                 "SELECT COUNT(*) FROM schema_migrations WHERE version = 13",
@@ -720,11 +755,48 @@ mod tombstone_digest_cache_migration_tests {
             assert_eq!(found, 1, "migration 15 must seed saved_tags.{tag}");
         }
 
-        // Re-running keeps exactly one row per tag.
+        // Re-running keeps exactly one row per tag: three composition tags plus the
+        // three shape tags seeded by migrations 16 and 18.
         run_migrations(&conn).unwrap();
         let total: i64 = conn
             .query_row("SELECT COUNT(*) FROM saved_tags", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(total, 3);
+        assert_eq!(total, 6);
+    }
+
+    /// A store already at version 17 has run migration 16 long ago, so only a new
+    /// migration can put 文件夹地址 into saved_tags — without it the tag filter has
+    /// no chip to show and the classifier's output matches no tag row.
+    #[test]
+    fn migration_18_seeds_folder_path_tag_on_a_v17_store() {
+        let conn = legacy_db();
+        run_migrations(&conn).unwrap();
+
+        // Wind the store back to the 0.4.x shape: version 17 recorded, no folder tag.
+        conn.execute_batch(
+            "
+            DELETE FROM schema_migrations WHERE version = 18;
+            DELETE FROM saved_tags WHERE name = '文件夹地址';
+            ",
+        )
+        .unwrap();
+
+        run_migrations(&conn).unwrap();
+
+        let found: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM saved_tags WHERE name = '文件夹地址'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(found, 1, "migration 18 must seed saved_tags.文件夹地址");
+
+        let max_version: i32 = conn
+            .query_row("SELECT MAX(version) FROM schema_migrations", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(max_version, 18);
     }
 }
