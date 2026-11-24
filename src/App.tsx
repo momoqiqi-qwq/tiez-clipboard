@@ -134,6 +134,7 @@ const buildQuickPasteHintsById = (
 const App = () => {
   type FileTransferSourceView = "clipboard" | "settings" | "tag_manager" | "emoji_panel";
 
+  const [showFullContent, setShowFullContent] = useState(false);
   const appState = useAppState();
   const {
     showSettings,
@@ -1076,6 +1077,7 @@ const App = () => {
 
   const { renderItemContent } = useClipboardItemRenderer({
     privacyProtection,
+    showFullContent,
     revealedIds,
     isKeyboardMode,
     selectedIndex,
@@ -1147,6 +1149,8 @@ const App = () => {
       <div className="app-workspace">
       <AppHeader
         t={t}
+        showFullContent={showFullContent}
+        setShowFullContent={setShowFullContent}
         showSettings={showSettings}
         setShowSettings={setShowSettings}
         showTagManager={effectiveShowTagManager}
@@ -1213,7 +1217,7 @@ const App = () => {
           saveSetting={saveSetting}
           filteredHistory={filteredHistory}
           suppressEmptyState={historyPending || historyFailed || hasActiveFilters}
-          scrollContextKey={JSON.stringify([search, typeFilter, extensionsKey, compactMode, theme, language, privacyProtection, richTextSnapshotPreview])}
+          scrollContextKey={JSON.stringify([search, typeFilter, extensionsKey, compactMode, theme, language, privacyProtection, richTextSnapshotPreview, showFullContent])}
           scrollLayoutVersion={appSettings}
           search={search}
           pinnedItems={pinnedItems}

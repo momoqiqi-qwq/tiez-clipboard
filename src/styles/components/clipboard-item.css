@@ -67,6 +67,26 @@
   min-width: 0;
 }
 
+.history-item.full-content .content-preview,
+.history-item.compact.full-content .content-preview {
+  display: block;
+  max-height: none !important;
+  -webkit-line-clamp: unset !important;
+  line-clamp: unset !important;
+  overflow: visible !important;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.history-item.full-content .file-name,
+.history-item.full-content .video-name,
+.history-item.full-content .app-info span {
+  white-space: normal;
+  overflow: visible;
+  overflow-wrap: anywhere;
+  text-overflow: clip;
+}
+
 .history-item:not(.compact) .content-preview-shell .item-tags-container.overlay {
   position: absolute;
   right: 0;

@@ -13,6 +13,7 @@ export interface ClipboardItemProps {
   isSelected: boolean;
   windowPinned: boolean;
   isSensitiveHidden: boolean;
+  showFullContent?: boolean;
   isRevealed: boolean;
   isEditingTags: boolean;
   tagInput: string;

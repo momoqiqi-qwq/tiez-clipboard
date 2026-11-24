@@ -716,6 +716,7 @@ const ClipboardItem = ({
     sensitiveMaskPrefixVisible = 3,
     sensitiveMaskSuffixVisible = 3,
     sensitiveMaskEmailDomain = false,
+    showFullContent = false,
     quickPasteHint,
     dragOutEnabled,
     onStartDragOut,
@@ -916,7 +917,7 @@ const ClipboardItem = ({
     const useRichImageFallback = !!richTextPreviewSrc && richTextPreviewSrc === effectiveRichImageFallbackSrc;
     const visibleTagCount = item.tags?.length || 0;
     const hasTagsSection = visibleTagCount > 0 || isEditingTags;
-    const overlayTagsInPreview = !compactMode && !isEditingTags && visibleTagCount > 0;
+    const overlayTagsInPreview = !showFullContent && !compactMode && !isEditingTags && visibleTagCount > 0;
     const standaloneColorValue = useMemo(
         () => getStandaloneColorValue(item.content_type, item.content),
         [item.content, item.content_type]
@@ -1575,7 +1576,7 @@ const ClipboardItem = ({
             animate={{ marginBottom: 0 }}
             exit={{ opacity: 0, scale: 0.95 }}
             transition={{ duration: 0.1 }}
-            className={`history-item ${isSelected ? "selected" : ""} ${compactMode ? "compact" : ""} ${item.is_pinned ? "pinned" : ""} ${dragOutEnabled ? "drag-out-ready" : ""} ${className || ''}`}
+            className={`history-item ${showFullContent ? "full-content" : ""} ${isSelected ? "selected" : ""} ${compactMode ? "compact" : ""} ${item.is_pinned ? "pinned" : ""} ${dragOutEnabled ? "drag-out-ready" : ""} ${className || ''}`}
             onMouseDown={(e) => {
                 const target = e.target as HTMLElement;
                 if (e.button !== 0) return;
@@ -1783,7 +1784,7 @@ const ClipboardItem = ({
 
                 <div className="item-meta-right">
                     <div className="item-actions">
-                        {(item.tags?.includes('sensitive') || item.tags?.includes('密码') || item.tags?.includes('password')) && (
+                        {!showFullContent && (item.tags?.includes('sensitive') || item.tags?.includes('密码') || item.tags?.includes('password')) && (
                             <button
                                 className={`btn-icon ${isRevealed ? "active" : ""}`}
                                 onClick={onToggleReveal}
@@ -1957,6 +1958,8 @@ const ClipboardItem = ({
                             {language === 'zh' ? '输入补充信息后按回车提交' : 'Press Enter to submit supplementary info'}
                         </div>
                     </div>
+                ) : showFullContent && !isSensitiveHidden ? (
+                    item.content
                 ) : item.content_type === "rich_text" && item.html_content && !isSensitiveHidden ? (
                     richTextPreviewSrc ? (
                         <img
@@ -2249,6 +2252,7 @@ export default memo(ClipboardItem, (prevProps, nextProps) => {
         prevProps.item.tags === nextProps.item.tags &&
         prevProps.item.note === nextProps.item.note &&
         prevProps.isSensitiveHidden === nextProps.isSensitiveHidden &&
+        prevProps.showFullContent === nextProps.showFullContent &&
         prevProps.tagColors === nextProps.tagColors &&
         prevProps.sensitiveMaskPrefixVisible === nextProps.sensitiveMaskPrefixVisible &&
         prevProps.sensitiveMaskSuffixVisible === nextProps.sensitiveMaskSuffixVisible &&

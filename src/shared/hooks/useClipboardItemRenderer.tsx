@@ -10,6 +10,7 @@ import type { Locale } from "../types";
 
 interface UseClipboardItemRendererOptions {
   privacyProtection: boolean;
+  showFullContent?: boolean;
   revealedIds: Set<number>;
   isKeyboardMode: boolean;
   selectedIndex: number;
@@ -63,6 +64,7 @@ type RenderItemContent = (
 
 export const useClipboardItemRenderer = ({
   privacyProtection,
+  showFullContent = false,
   revealedIds,
   isKeyboardMode,
   selectedIndex,
@@ -102,6 +104,7 @@ export const useClipboardItemRenderer = ({
     (item: ClipboardEntry, index: number, dragControls?: DragControls, disableLayout?: boolean) => {
       const isSensitiveHidden =
         privacyProtection &&
+        !showFullContent &&
         (item.tags?.includes("sensitive") ||
           item.tags?.includes("密码") ||
           item.tags?.includes("password")) &&
@@ -116,6 +119,7 @@ export const useClipboardItemRenderer = ({
           isSelected={isKeyboardMode && index === selectedIndex}
           windowPinned={isWindowPinned}
           isSensitiveHidden={!!isSensitiveHidden}
+          showFullContent={showFullContent}
           isRevealed={revealedIds.has(item.id)}
           isEditingTags={isEditingTags}
           tagInput={isEditingTags ? tagInput : ""}
@@ -205,6 +209,7 @@ export const useClipboardItemRenderer = ({
     },
     [
       privacyProtection,
+      showFullContent,
       revealedIds,
       isKeyboardMode,
       selectedIndex,

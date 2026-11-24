@@ -2,6 +2,8 @@ import type { RefObject } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   ChevronLeft,
+  Eye,
+  EyeOff,
   FolderDown,
   MessageSquare,
   Pin,
@@ -20,6 +22,8 @@ import { parseHistorySearch } from "../../../shared/lib/historySearch";
 
 interface AppHeaderProps {
   t: (key: string) => string;
+  showFullContent: boolean;
+  setShowFullContent: (val: boolean) => void;
   showSettings: boolean;
   setShowSettings: (val: boolean) => void;
   showTagManager: boolean;
@@ -52,6 +56,8 @@ interface AppHeaderProps {
 
 const AppHeader = ({
   t,
+  showFullContent,
+  setShowFullContent,
   showSettings,
   setShowSettings,
   showTagManager,
@@ -140,6 +146,16 @@ const AppHeader = ({
 
           {!showSettings && !showTagManager && !showEmojiPanel && (
             <>
+              <button
+                type="button"
+                className={`btn-icon ${showFullContent ? 'active' : ''}`}
+                title={t(showFullContent ? 'restore_content_preview' : 'show_full_content')}
+                aria-label={t(showFullContent ? 'restore_content_preview' : 'show_full_content')}
+                aria-pressed={showFullContent}
+                onClick={() => setShowFullContent(!showFullContent)}
+              >
+                {showFullContent ? <EyeOff size={16} /> : <Eye size={16} />}
+              </button>
               <button className="btn-icon" title={t('clear_history')} onClick={clearHistory}>
                 <Trash2 size={16} />
               </button>
