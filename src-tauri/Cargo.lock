@@ -5883,7 +5883,7 @@ dependencies = [
 
 [[package]]
 name = "tiez-app"
-version = "0.12.0"
+version = "0.12.2"
 dependencies = [
  "arboard",
  "axum",

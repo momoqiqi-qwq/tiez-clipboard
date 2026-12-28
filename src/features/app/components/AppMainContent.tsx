@@ -1,16 +1,17 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ComponentProps, RefObject, ReactNode } from "react";
 import { motion, Reorder, useDragControls } from "framer-motion";
 import type { DragControls } from "framer-motion";
 import { ArrowUp, Clipboard } from "lucide-react";
-import FileTransferChatView from "../../file-transfer/components/FileTransferChatView";
-import SettingsPanel from "../../settings/components/SettingsPanel";
-import TagManager from "../../tag/components/TagManager";
-import EmojiPanel from "../../emoji/components/EmojiPanel";
 import { useListScrollMemory } from "../../../shared/hooks/useListScrollMemory";
 import { VirtualClipboardList } from "../../clipboard/components/VirtualClipboardList";
 import type { ClipboardEntry } from "../../../shared/types";
 import type { VirtualClipboardListHandle } from "../../clipboard/types";
+
+const FileTransferChatView = lazy(() => import("../../file-transfer/components/FileTransferChatView"));
+const SettingsPanel = lazy(() => import("../../settings/components/SettingsPanel"));
+const TagManager = lazy(() => import("../../tag/components/TagManager"));
+const EmojiPanel = lazy(() => import("../../emoji/components/EmojiPanel"));
 
 type SettingsPanelProps = ComponentProps<typeof SettingsPanel>;
 type RenderItem = (
@@ -378,5 +379,11 @@ const AppMainContent = ({
   );
 };
 
-export default AppMainContent;
+export default function MainContent(props: AppMainContentProps) {
+  return (
+    <Suspense fallback={<div className="empty-state" role="status">{props.t("loading")}</div>}>
+      <AppMainContent {...props} />
+    </Suspense>
+  );
+}
 

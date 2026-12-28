@@ -17,4 +17,6 @@ export interface ClipboardEntry {
   file_preview_exists?: boolean;
   /** Free-form user annotation; "" or undefined means none. */
   note?: string;
+  /** The backend searched the full body before truncating it for display. */
+  truncatedMatch?: string;
 }

@@ -1,20 +1,10 @@
-use super::SqliteClipboardRepository;
+use super::filtered_page::{tag_matcher, text, Filter};
+use super::{contains_lower, SqliteClipboardRepository};
 use crate::domain::models::ClipboardEntry;
-use rusqlite::params;
-use std::collections::HashSet;
-
-struct Candidate {
-    id: i64,
-    timestamp: i64,
-    pinned: bool,
-    pinned_order: i64,
-    session_index: Option<usize>,
-}
 
 impl SqliteClipboardRepository {
-    /// Match authoritative tag metadata before pagination. This includes encrypted
-    /// records without decrypting every body, and treats SQL wildcard characters
-    /// literally. Only the selected page's bodies are loaded/decrypted.
+    /// Match authoritative tag metadata (including encrypted entries), then
+    /// load only the selected page's bodies from the same SQLite snapshot.
     pub fn search_tag_page(
         &self,
         query: &str,
@@ -27,95 +17,16 @@ impl SqliteClipboardRepository {
         if term.is_empty() || limit == 0 {
             return Ok(Vec::new());
         }
-        let conn = self.conn.lock().map_err(|e| e.to_string())?;
-        // Keep metadata selection and body loading on the same read snapshot.
-        let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
-        let mut candidates = Vec::new();
-        let mut seen = HashSet::new();
-        {
-            let mut stmt = tx
-                .prepare(
-                    "SELECT id, timestamp, is_pinned, pinned_order, tags FROM clipboard_history
-                 WHERE (?1 IS NULL OR content_type = ?1)",
-                )
-                .map_err(|e| e.to_string())?;
-            let rows = stmt
-                .query_map(params![content_type], |row| {
-                    Ok((
-                        row.get::<_, i64>(0)?,
-                        row.get::<_, i64>(1)?,
-                        row.get::<_, bool>(2)?,
-                        row.get::<_, i64>(3)?,
-                        row.get::<_, String>(4)?,
-                    ))
-                })
-                .map_err(|e| e.to_string())?;
-            for row in rows {
-                let (id, timestamp, pinned, pinned_order, tags_json) =
-                    row.map_err(|e| e.to_string())?;
-                // Corruption is an error, never silently reported as no matches.
-                let tags: Vec<String> =
-                    serde_json::from_str(&tags_json).map_err(|e| e.to_string())?;
-                if tags.iter().any(|tag| tag.to_lowercase().contains(&term)) {
-                    seen.insert(id);
-                    candidates.push(Candidate {
-                        id,
-                        timestamp,
-                        pinned,
-                        pinned_order,
-                        session_index: None,
-                    });
-                }
-            }
-        }
-        for (index, item) in session.iter().enumerate() {
-            if content_type.is_some_and(|kind| item.content_type != kind)
-                || !item
-                    .tags
-                    .iter()
-                    .any(|tag| tag.to_lowercase().contains(&term))
-            {
-                continue;
-            }
-            // id=0 records are distinct transient entries, not duplicate identities.
-            if item.id != 0 && !seen.insert(item.id) {
-                continue;
-            }
-            candidates.push(Candidate {
-                id: item.id,
-                timestamp: item.timestamp,
-                pinned: item.is_pinned,
-                pinned_order: item.pinned_order,
-                session_index: Some(index),
-            });
-        }
-        candidates.sort_by(|a, b| {
-            b.pinned
-                .cmp(&a.pinned)
-                .then_with(|| {
-                    if a.pinned && b.pinned {
-                        b.pinned_order.cmp(&a.pinned_order)
-                    } else {
-                        std::cmp::Ordering::Equal
-                    }
-                })
-                .then_with(|| b.timestamp.cmp(&a.timestamp))
-                .then_with(|| b.id.cmp(&a.id))
-                .then_with(|| b.session_index.cmp(&a.session_index))
-        });
-        let mut result = Vec::new();
-        for candidate in candidates.into_iter().skip(offset).take(limit) {
-            if let Some(index) = candidate.session_index {
-                result.push(session[index].clone());
-            } else {
-                let item = self
-                    .get_entry_by_id_with_conn(&tx, candidate.id)?
-                    .ok_or_else(|| "Tag result disappeared within read snapshot".to_string())?;
-                result.push(item);
-            }
-        }
-        tx.commit().map_err(|e| e.to_string())?;
-        Ok(result)
+        let mut matches = tag_matcher(&term);
+        self.filtered_page(
+            Filter::Tags,
+            content_type,
+            limit,
+            offset,
+            session,
+            |item| item.tags.iter().any(|tag| contains_lower(tag, &term)),
+            |row| matches(text(row, 3)?),
+        )
     }
 }
 
@@ -124,7 +35,8 @@ mod tests {
     use super::*;
     use crate::infrastructure::repository::clipboard_repo::ClipboardRepository;
     use crate::infrastructure::repository::migrations::run_migrations;
-    use rusqlite::Connection;
+    use rusqlite::{params, Connection};
+    use std::collections::HashSet;
     use std::sync::{Arc, Mutex};
 
     fn repo() -> SqliteClipboardRepository {
@@ -199,6 +111,67 @@ mod tests {
             1
         );
     }
+    #[test]
+    fn pages_merge_session_items_without_reviving_stale_pins_or_shadowing_saved_rows() {
+        let repo = repo();
+        let mut saved = Vec::new();
+        for n in 1..=6 {
+            saved.push(repo.save(&entry(n, &["Work"]), None).unwrap());
+        }
+        let conn = repo.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE clipboard_history SET is_pinned=1, pinned_order=5 WHERE id=?1",
+            [saved[0]],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE clipboard_history SET pinned_order=99 WHERE id=?1",
+            [saved[1]],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE clipboard_history SET timestamp=6 WHERE id=?1",
+            [saved[4]],
+        )
+        .unwrap();
+        drop(conn);
+        let mut stale = entry(100, &["Work"]);
+        stale.id = saved[1];
+        let mut transient = entry(5, &["Work"]);
+        transient.id = -10;
+        let mut pinned = entry(0, &["Work"]);
+        pinned.is_pinned = true;
+        pinned.pinned_order = 7;
+        let session = [stale, transient.clone(), transient, pinned];
+        let mut ids = Vec::new();
+        for offset in (0..10).step_by(2) {
+            ids.extend(
+                repo.search_tag_page("work", 2, offset, None, &session)
+                    .unwrap()
+                    .into_iter()
+                    .map(|e| e.id),
+            );
+        }
+        assert_eq!(
+            ids,
+            vec![0, saved[0], saved[5], saved[4], -10, saved[3], saved[2], saved[1]]
+        );
+    }
+
+    #[test]
+    fn escaped_tags_match_the_decoded_name_only() {
+        let repo = repo();
+        let id = repo.save(&entry(7, &[r#"A"B\C"#]), None).unwrap();
+        assert_eq!(
+            repo.search_tag_page(r#"a"b\c"#, 1, 0, None, &[]).unwrap()[0].id,
+            id
+        );
+        assert!(repo
+            .search_tag_page(r#"a\"b"#, 1, 0, None, &[])
+            .unwrap()
+            .is_empty());
+    }
+
     #[test]
     fn tag_matching_is_unicode_literal_and_independent_of_tag_index() {
         let repo = repo();

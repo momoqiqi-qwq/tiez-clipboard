@@ -27,6 +27,21 @@
     box-shadow: var(--tag-chip-active-shadow);
 }
 
+/* Emoji lead glyph inside an item tag chip. Fixed box keeps chips on one
+   baseline whether the glyph is ✉️, 📱 or 🔢, and stays legible when the
+   compact list shrinks the chip font. */
+.tag-chip-emoji {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.05em;
+    height: 1.05em;
+    flex: 0 0 auto;
+    font-size: 1.05em;
+    line-height: 1;
+    font-family: "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif;
+}
+
 /* Inline tag editor: input + floating suggestion list (same column width) */
 .tag-edit-anchor {
     position: relative;

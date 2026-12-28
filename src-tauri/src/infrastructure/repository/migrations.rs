@@ -1,3 +1,4 @@
+#[cfg(not(feature = "portable"))]
 use crate::error;
 use rusqlite::{params, Connection, Result};
 
@@ -401,6 +402,27 @@ pub fn run_migrations(conn: &Connection) -> Result<()> {
         conn.execute("INSERT INTO schema_migrations (version) VALUES (18)", [])?;
     }
 
+    // Migration 19: 「emoji」— the fourth shape tag, for entries whose content is
+    // emoji only (😀🎉, ZWJ sequences, flags, keycaps). Classification only,
+    // never "sensitive". History is re-tagged by the one-off realignment pass,
+    // whose flag is bumped in the same change (see `services::auto_tag_align`).
+    if current_version < 19 {
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS saved_tags (
+                name TEXT PRIMARY KEY,
+                color TEXT
+            )",
+            [],
+        )?;
+        for tag in crate::services::auto_tag::SHAPE_TAGS {
+            let _ = conn.execute(
+                "INSERT OR IGNORE INTO saved_tags (name) VALUES (?1)",
+                params![tag],
+            )?;
+        }
+        conn.execute("INSERT INTO schema_migrations (version) VALUES (19)", [])?;
+    }
+
     Ok(())
 }
 
@@ -660,7 +682,7 @@ mod tombstone_digest_cache_migration_tests {
                 row.get(0)
             })
             .unwrap();
-        assert_eq!(max_version, 18);
+        assert_eq!(max_version, 19);
     }
 
     #[test]
@@ -725,7 +747,7 @@ mod tombstone_digest_cache_migration_tests {
                 row.get(0)
             })
             .unwrap();
-        assert_eq!(max_version, 18);
+        assert_eq!(max_version, 19);
         let thirteen: i64 = conn
             .query_row(
                 "SELECT COUNT(*) FROM schema_migrations WHERE version = 13",
@@ -756,12 +778,12 @@ mod tombstone_digest_cache_migration_tests {
         }
 
         // Re-running keeps exactly one row per tag: three composition tags plus the
-        // three shape tags seeded by migrations 16 and 18.
+        // four shape tags seeded by migrations 16, 18 and 19.
         run_migrations(&conn).unwrap();
         let total: i64 = conn
             .query_row("SELECT COUNT(*) FROM saved_tags", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(total, 6);
+        assert_eq!(total, 7);
     }
 
     /// A store already at version 17 has run migration 16 long ago, so only a new
@@ -775,8 +797,8 @@ mod tombstone_digest_cache_migration_tests {
         // Wind the store back to the 0.4.x shape: version 17 recorded, no folder tag.
         conn.execute_batch(
             "
-            DELETE FROM schema_migrations WHERE version = 18;
-            DELETE FROM saved_tags WHERE name = '文件夹地址';
+            DELETE FROM schema_migrations WHERE version > 17;
+            DELETE FROM saved_tags WHERE name IN ('文件夹地址', 'emoji');
             ",
         )
         .unwrap();
@@ -797,6 +819,42 @@ mod tombstone_digest_cache_migration_tests {
                 row.get(0)
             })
             .unwrap();
-        assert_eq!(max_version, 18);
+        assert_eq!(max_version, 19);
+    }
+
+    /// A store already at version 18 has run migrations 16 and 18 long ago, so only
+    /// a new migration can put emoji into saved_tags — without it the classifier
+    /// emits a tag the filter has no chip for.
+    #[test]
+    fn migration_19_seeds_emoji_tag_on_a_v18_store() {
+        let conn = legacy_db();
+        run_migrations(&conn).unwrap();
+
+        // Wind the store back to the 0.5.x shape: version 18 recorded, no emoji tag.
+        conn.execute_batch(
+            "
+            DELETE FROM schema_migrations WHERE version = 19;
+            DELETE FROM saved_tags WHERE name = 'emoji';
+            ",
+        )
+        .unwrap();
+
+        run_migrations(&conn).unwrap();
+
+        let found: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM saved_tags WHERE name = 'emoji'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(found, 1, "migration 19 must seed saved_tags.emoji");
+
+        let max_version: i32 = conn
+            .query_row("SELECT MAX(version) FROM schema_migrations", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(max_version, 19);
     }
 }

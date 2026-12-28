@@ -276,6 +276,22 @@
   transition: padding-right 0.16s ease !important;
 }
 
+/* Emoji lead glyph in the tag sidebar. Inline-block + fixed box so the name
+   truncates with an ellipsis at the right edge instead of the emoji eating the
+   label, and so every row's baseline lines up regardless of glyph width. */
+.themed-tag-manager .tag-name-emoji {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 14px !important;
+  height: 14px !important;
+  margin-right: 5px !important;
+  vertical-align: -2px !important;
+  font-size: 12px !important;
+  line-height: 1 !important;
+  font-family: "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif !important;
+}
+
 .themed-tag-manager .inline-tag-edit {
   flex: 1 !important;
   min-width: 0 !important;
@@ -456,6 +472,7 @@
 
 .themed-tag-manager .breadcrumb-marker {
   color: var(--accent-color) !important;
+  font-family: "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", var(--font-sans, sans-serif) !important;
 }
 
 .themed-tag-manager .breadcrumb-text {

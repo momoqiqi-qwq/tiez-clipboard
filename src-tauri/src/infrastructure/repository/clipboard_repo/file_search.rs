@@ -1,6 +1,6 @@
-use super::SqliteClipboardRepository;
+use super::filtered_page::{tag_matcher, text, Filter};
+use super::{contains_lower, SqliteClipboardRepository, ENCRYPT_PREFIX};
 use crate::domain::models::ClipboardEntry;
-use std::collections::HashSet;
 
 fn matches_extensions(kind: &str, content: &str, extensions: &[String]) -> bool {
     if !matches!(kind, "file" | "image" | "video") {
@@ -14,9 +14,10 @@ fn matches_extensions(kind: &str, content: &str, extensions: &[String]) -> bool 
             .next()
             .unwrap_or("")
             .to_lowercase();
-        extensions
-            .iter()
-            .any(|ext| name.ends_with(&format!(".{}", ext)))
+        extensions.iter().any(|ext| {
+            name.strip_suffix(ext.as_str())
+                .is_some_and(|stem| stem.ends_with('.'))
+        })
     })
 }
 
@@ -45,87 +46,46 @@ impl SqliteClipboardRepository {
             .filter(|ext| !ext.is_empty())
             .collect();
         let term = query.trim().to_lowercase();
-        let matches = |kind: &str, content: &str, source: &str, tags: &[String]| {
-            matches_extensions(kind, content, &extensions)
-                && (term.is_empty()
-                    || tags.iter().any(|tag| tag.to_lowercase().contains(&term))
-                    || (!tag_only
-                        && (content.to_lowercase().contains(&term)
-                            || source.to_lowercase().contains(&term))))
+        if extensions.is_empty() {
+            return Ok(Vec::new());
+        }
+        let matches_fields = |content: &str, source: &str, note: &str| {
+            term.is_empty()
+                || (!tag_only
+                    && (contains_lower(content, &term)
+                        || contains_lower(source, &term)
+                        || contains_lower(note, &term)))
         };
-        let conn = self.conn.lock().map_err(|e| e.to_string())?;
-        let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
-        let mut candidates = Vec::new();
-        let mut seen = HashSet::new();
-        {
-            let mut stmt = tx.prepare("SELECT id, timestamp, is_pinned, pinned_order, content_type, content, source_app, tags
-                FROM clipboard_history WHERE content_type IN ('file', 'image', 'video')").map_err(|e| e.to_string())?;
-            let rows = stmt
-                .query_map([], |row| {
-                    Ok((
-                        row.get::<_, i64>(0)?,
-                        row.get::<_, i64>(1)?,
-                        row.get::<_, bool>(2)?,
-                        row.get::<_, i64>(3)?,
-                        row.get::<_, String>(4)?,
-                        row.get::<_, String>(5)?,
-                        row.get::<_, String>(6)?,
-                        row.get::<_, String>(7)?,
-                    ))
-                })
-                .map_err(|e| e.to_string())?;
-            for row in rows {
-                let (id, timestamp, pinned, order, kind, raw, source, tags) =
-                    row.map_err(|e| e.to_string())?;
-                let content = self.maybe_decrypt_text(&raw);
-                let tags: Vec<String> = serde_json::from_str(&tags).map_err(|e| e.to_string())?;
-                if matches(&kind, &content, &source, &tags) {
-                    seen.insert(id);
-                    candidates.push((id, timestamp, pinned, order, None));
+        let mut matches_tags = tag_matcher(&term);
+        self.filtered_page(
+            Filter::Files,
+            None,
+            limit,
+            offset,
+            session,
+            |item| {
+                matches_extensions(&item.content_type, &item.content, &extensions)
+                    && (matches_fields(&item.content, &item.source_app, &item.note)
+                        || item.tags.iter().any(|tag| contains_lower(tag, &term)))
+            },
+            |row| {
+                let raw = text(row, 5)?;
+                let decoded;
+                let content = if raw.starts_with(ENCRYPT_PREFIX) {
+                    decoded = self.maybe_decrypt_text(raw);
+                    decoded.as_str()
+                } else {
+                    raw
+                };
+                if !matches_extensions(text(row, 4)?, content, &extensions) {
+                    return Ok(false);
                 }
-            }
-        }
-        for (index, item) in session.iter().enumerate() {
-            if matches(
-                &item.content_type,
-                &item.content,
-                &item.source_app,
-                &item.tags,
-            ) && (item.id == 0 || seen.insert(item.id))
-            {
-                candidates.push((
-                    item.id,
-                    item.timestamp,
-                    item.is_pinned,
-                    item.pinned_order,
-                    Some(index),
-                ));
-            }
-        }
-        candidates.sort_by(|a, b| {
-            b.2.cmp(&a.2)
-                .then_with(|| {
-                    if a.2 && b.2 {
-                        b.3.cmp(&a.3)
-                    } else {
-                        std::cmp::Ordering::Equal
-                    }
-                })
-                .then_with(|| b.1.cmp(&a.1))
-                .then_with(|| b.0.cmp(&a.0))
-                .then_with(|| b.4.cmp(&a.4))
-        });
-        let mut result = Vec::new();
-        for (id, _, _, _, index) in candidates.into_iter().skip(offset).take(limit) {
-            result.push(if let Some(index) = index {
-                session[index].clone()
-            } else {
-                self.get_entry_by_id_with_conn(&tx, id)?
-                    .ok_or_else(|| "File result disappeared within read snapshot".to_string())?
-            });
-        }
-        tx.commit().map_err(|e| e.to_string())?;
-        Ok(result)
+                if term.is_empty() || matches_fields(content, text(row, 6)?, text(row, 7)?) {
+                    return Ok(true);
+                }
+                matches_tags(text(row, 3)?)
+            },
+        )
     }
 }
 
@@ -136,6 +96,7 @@ mod tests {
         clipboard_repo::ClipboardRepository, migrations::run_migrations,
     };
     use rusqlite::Connection;
+    use std::collections::HashSet;
     use std::sync::{Arc, Mutex};
 
     fn entry(n: usize, kind: &str, content: String) -> ClipboardEntry {
@@ -190,11 +151,25 @@ mod tests {
             )
             .unwrap();
         }
-        let session = vec![
+        let mut session = vec![
             entry(5000, "file", "C:\\transient.pdf".into()),
             entry(5001, "file", "C:\\transient2.pdf".into()),
         ];
         let mut ids = Vec::new();
+        session[0].note = "Release review".into();
+        let annotated = repo
+            .save(&entry(0, "file", "annotated.pdf".into()), None)
+            .unwrap();
+        repo.update_entry_note(annotated, "Release review").unwrap();
+        let hits = repo
+            .search_file_page("release", false, &["pdf".into()], 10, 0, &session)
+            .unwrap();
+        assert_eq!(hits.len(), 2);
+        assert!(repo
+            .search_file_page("release", true, &["pdf".into()], 10, 0, &session)
+            .unwrap()
+            .is_empty());
+        repo.delete(annotated, None).unwrap();
         for offset in (0..300).step_by(37) {
             let page = repo
                 .search_file_page(" work ", true, &["PDF".into()], 37, offset, &session)

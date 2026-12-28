@@ -4,20 +4,21 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
 const compile = path => ts.transpileModule(readFileSync(new URL(path, import.meta.url), 'utf8'), {
-  compilerOptions: {module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React}
+  compilerOptions: {module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2020}
 }).outputText;
 const exports = {};
-vm.runInNewContext(compile('../src/shared/lib/tagOptions.ts'), {exports});
-const tags = ['Work', '工作', 'Équipe', '项目:研发', 'Work', '', '   ', '100%_完成'];
+const smartTags = {};
+vm.runInNewContext(compile('../src/shared/lib/smartTags.ts'), {exports: smartTags});
+vm.runInNewContext(compile('../src/shared/lib/tagOptions.ts'), {exports, require(name) {
+  assert.equal(name, './smartTags');
+  return smartTags;
+}});
+const tags = ['Work', '工作', 'Équipe', '项目:研发', 'Work', '', '   ', '100%_完成',
+  'emoji', '文件夹地址', '长文本', 'AI提示词', 'emoji'];
 const original = [...tags];
-const filter = query => Array.from(exports.filterTagOptions(tags, query).visible);
-assert.deepEqual(filter(' WORK '), ['Work']);
-assert.deepEqual(filter('工作'), ['工作']);
-assert.deepEqual(filter('éQ'), ['Équipe']);
-assert.deepEqual(filter(':'), ['项目:研发']);
-assert.deepEqual(filter('%_'), ['100%_完成']);
-assert.deepEqual(filter('missing'), []);
-assert.deepEqual(filter('   '), ['Work', '工作', 'Équipe', '项目:研发', '100%_完成']);
+assert.deepEqual(Array.from(exports.tagFilterOptions(tags)),
+  ['长文本', 'AI提示词', '文件夹地址', 'emoji', 'Work', '工作', 'Équipe', '项目:研发', '100%_完成']);
+assert.deepEqual(Array.from(exports.tagFilterOptions(['工作', 'emoji'])), ['emoji', '工作']);
 assert.deepEqual(tags, original, 'Option filtering must not mutate source tags');
 
 let memo;
@@ -58,6 +59,7 @@ const react = {
   forwardRef: fn => fn,
   createElement: (type, props, ...children) => ({type, props: {...props, children}}),
   useRef: initial => refs[refIndex++] ||= {current: initial},
+  useState: initial => [initial, () => {}],
   useImperativeHandle: () => {},
   useCallback: fn => fn,
   useMemo: fn => fn(),
@@ -66,6 +68,8 @@ const react = {
 const component = {};
 vm.runInNewContext(compile('../src/features/clipboard/components/VirtualClipboardList.tsx'), {
   exports: component,
+  requestAnimationFrame: () => 1,
+  cancelAnimationFrame: () => {},
   require: name => name === 'react' ? {...react, default: react} : {Virtuoso: 'Virtuoso'}
 });
 let saved;
@@ -82,4 +86,4 @@ component.VirtualClipboardList({...props, selectedIndex: 1}, null);
 effects.forEach(fn => fn());
 assert.equal(calls.at(-1).index, 1, 'A new keyboard selection must still scroll');
 console.log('PASS: actual scroll handler offset, StrictMode restoration and subsequent keyboard navigation');
-console.log('PASS: independent literal tag search, Unicode/case/whitespace, deduplication, same-list restoration and stale snapshot invalidation');
+console.log('PASS: smart tag order, literal names, deduplication, same-list restoration and stale snapshot invalidation');

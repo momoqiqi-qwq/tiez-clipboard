@@ -49,8 +49,10 @@ export const useFilteredHistory = ({
       }
 
       return (
+        item.truncatedMatch === effectiveSearch ||
         item.content?.toLowerCase().includes(effectiveSearch) ||
         item.source_app?.toLowerCase().includes(effectiveSearch) ||
+        item.note?.toLowerCase().includes(effectiveSearch) ||
         item.tags?.some((tag) => tag.toLowerCase().includes(effectiveSearch))
       );
     });

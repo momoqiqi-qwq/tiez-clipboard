@@ -105,5 +105,10 @@ function tagsHarness(rejectListeners = false) {
   options.isComposing = true; options.debouncedSearch = 'tag:工'; render(); assert.equal(fetches, 3);
   options.typeFilter = 'image'; render(); assert.equal(fetches, 3);
   options.isComposing = false; render(); assert.equal(fetches, 4);
+  options.showTagManager = true; render();
+  options.debouncedSearch = 'tag:emoji'; render();
+  assert.equal(fetches, 4, 'No background history query while managing tags');
+  options.showTagManager = false; render(); render();
+  assert.equal(fetches, 5, 'Returning to the list should refresh exactly once');
 }
 console.log('PASS: tag refresh races, invalid counts, failure preservation, deletion, cleanup, rejected subscriptions, single fetch and IME gating');

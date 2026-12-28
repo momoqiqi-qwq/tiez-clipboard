@@ -12,6 +12,7 @@ const validateHistory = (value: unknown): ClipboardEntry[] => {
     typeof item.content_type !== "string" || typeof item.is_pinned !== "boolean" ||
     (item.content != null && typeof item.content !== "string") ||
     (item.source_app != null && typeof item.source_app !== "string") ||
+    (item.note != null && typeof item.note !== "string") ||
     (item.tags != null && (!Array.isArray(item.tags) ||
       item.tags.some((tag: unknown) => typeof tag !== "string")))
   )) {
@@ -103,7 +104,7 @@ export const useHistoryFetch = ({
 
         let data: ClipboardEntry[] = [];
 
-        const { term, tagOnly } = parseHistorySearch(debouncedSearch);
+        const { term, tagOnly, normalizedTerm } = parseHistorySearch(debouncedSearch);
 
         if (extensionsKey) {
           const offset = reset ? 0 : currentOffsetRef.current;
@@ -167,11 +168,18 @@ export const useHistoryFetch = ({
           const response = await invoke<unknown>("search_clipboard_history", {
             searchTerm: term,
             limit: 200,
-            tagOnly
+            tagOnly,
+            contentType: typeFilter || undefined
           });
 
           if (seq !== fetchSeqRef.current) return;
-          data = validateHistory(response);
+          // Only preserve full-body hits for this exact term. New clipboard
+          // events and subsequent edits must still pass the local filter.
+          data = validateHistory(response).map(item =>
+            item.content?.endsWith("... [Truncated for speed]")
+              ? { ...item, truncatedMatch: normalizedTerm }
+              : item
+          );
           loadedTagQueryRef.current = null;
           // Search results are not paginated; always replace list and stop infinite loading.
           setHistory(data);

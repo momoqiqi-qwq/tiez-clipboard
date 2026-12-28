@@ -47,13 +47,15 @@ const history = Object.freeze([
   { id: 2, timestamp: 10, is_pinned: true, pinned_order: 2, content: 'beta', content_type: 'text', source_app: 'Editor' },
   { id: 3, timestamp: 40, is_pinned: false, content: 'ALPHA', content_type: 'image', tags: ['work'] },
   { id: 4, timestamp: 20, is_pinned: true, pinned_order: 3, content_type: 'text', tags: ['Private'] },
-  { id: 5, timestamp: 20, is_pinned: true, pinned_order: 2, content_type: 'text' },
+  { id: 5, timestamp: 20, is_pinned: true, pinned_order: 2, content_type: 'text', note: '发布 Release' },
   { id: 6, timestamp: 30, is_pinned: false, content: 'Alpha', content_type: 'text' }
 ].map(Object.freeze));
 const sorted = render(history);
 assert.deepEqual(ids(sorted), [4, 5, 2, 3, 1, 6]);
 assert.deepEqual(ids(render(history, 'alpha')), [3, 1, 6]);
 assert.deepEqual(ids(render(history, 'EDITOR')), [2]);
+assert.deepEqual(ids(render(history, 'release')), [5]);
+assert.deepEqual(ids(render(history, 'tag:发布')), []);
 assert.deepEqual(ids(render(history, 'work')), [3, 1]);
 assert.deepEqual(ids(render(history, 'TAG:WORK')), [3, 1]);
 assert.deepEqual(ids(render(history, '  TaG:  WORK  ')), [3, 1]);
@@ -84,3 +86,8 @@ assert.deepEqual(ids(render(files, '', null, ['pdf'])), [1]);
 assert.deepEqual(ids(render(files, 'tag:Work', null, ['pdf'])), [1]);
 assert.deepEqual(ids(render(files, 'absent', null, ['pdf'])), []);
 console.log('PASS: extension filter combines with keyword and tag conditions');
+const truncated = [{id: 8, timestamp: 0, content_type: 'text', content: 'first part...', truncatedMatch: 'tailword'}];
+assert.deepEqual(ids(render(truncated, 'TailWord')), [8]);
+assert.deepEqual(ids(render(truncated, 'tailword2')), []);
+assert.deepEqual(ids(render(truncated, 'tag:tailword')), []);
+assert.deepEqual(ids(render(truncated, 'tailword', 'image')), []);

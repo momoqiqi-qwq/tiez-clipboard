@@ -26,6 +26,6 @@
 - 便携包：`artifacts/portable/tiez-portable.zip`。
 - `npm run tauri:build -- --bundles nsis --config '{"bundle":{"createUpdaterArtifacts":false}}'` 成功（只在命令覆盖 macOS bundle 目标，不修改用户配置）。
 - `npm run build:portable` 成功；生产 assets marker 存在、FTS marker 不存在。
-- install-portable.ps1 成功更新 `E:/E-Apps/Quicker TOOL/Tiez/TieZ.exe`，12,320,256 字节，FileVersion 0.11.0。
+- install-portable.ps1 成功更新本机便携版 `TieZ.exe`，12,320,256 字节，FileVersion 0.11.0。
 - 源与目标 SHA256：551777A25D4086ED040BDD8665F51C130A0322ED7F496614651A6A71EC45FDD6。
 - 桌面启动成功，实际观察到全高侧栏、展开/收起状态、常用格式入口、管理分类按钮和80条历史正常加载。桌面进一步点击时检测到用户操作，停止输入。分类编辑与保存的交互已在真实组件浏览器预览验证；未将该预览冒充完整桌面验证。

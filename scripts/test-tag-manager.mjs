@@ -9,6 +9,13 @@ const code = ts.transpileModule(readFileSync(new URL('../src/features/tag/compon
   compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX }
 }).outputText;
 const flush = () => new Promise(resolve => setImmediate(resolve));
+const glyphs = {};
+vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../src/shared/lib/tagEmoji.ts', import.meta.url), 'utf8'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS }
+}).outputText, { exports: glyphs });
+assert.equal(glyphs.tagEmoji(' AI提示词 '), '✨');
+assert.equal(glyphs.tagEmoji('constructor'), '🏷️');
+assert.equal(glyphs.tagEmoji('__proto__'), '🏷️');
 
 function harness() {
   const states = [], refs = [], effects = [], requests = [], subscriptions = [], exports = {};
@@ -35,6 +42,7 @@ function harness() {
       matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} })
     },
     require(name) {
+      if (name === '../../../shared/lib/tagEmoji') return glyphs;
       if (name === 'react') return react;
       if (name === 'react/jsx-runtime') return { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) };
       if (name === '@tauri-apps/api/core') return {

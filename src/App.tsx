@@ -35,7 +35,6 @@ import { useAppActions } from "./shared/hooks/useAppActions";
 import { useNavigationSync } from "./shared/hooks/useNavigationSync";
 import { useContextMenuBlock } from "./shared/hooks/useContextMenuBlock";
 import { useSettingsPanelReset } from "./shared/hooks/useSettingsPanelReset";
-import { useTagManagerRefresh } from "./shared/hooks/useTagManagerRefresh";
 import { useAiActions } from "./shared/hooks/useAiActions";
 import { matchesHotkey } from "./shared/hooks/useHotkeyMatching";
 import { usePinnedSort } from "./shared/hooks/usePinnedSort";
@@ -756,6 +755,7 @@ const App = () => {
   }, [tagManagerEnabled, showTagManager, setShowTagManager]);
 
   useAppBootstrap({
+    loadApplications: showSettings && !chatMode,
     fetchEffectiveTransferPath,
     setDataPath,
     setInstalledApps,
@@ -826,10 +826,6 @@ const App = () => {
   useMqttListener({ enabled: mqttNotificationEnabled, t });
 
   useEffect(() => {
-    fetchHistory();
-  }, []);
-
-  useEffect(() => {
     let cancelled = false;
 
     // Updater form keeps {} referentially identical; a fresh object here re-rendered the whole app per copy.
@@ -870,14 +866,6 @@ const App = () => {
   useToastListener({ pushToast });
 
   useSettingsPanelReset({ showSettings, setCollapsedGroups, setSettingsSubpage });
-
-  useTagManagerRefresh({
-    showTagManager: effectiveShowTagManager,
-    settingsLoaded,
-    persistentLimitEnabled,
-    persistentLimit,
-    fetchHistory
-  });
 
   const saveAppSetting = useCallback(async (type: string, path: string) => {
     const key = `app.${type}`;
@@ -1047,7 +1035,7 @@ const App = () => {
 
   useListSelectionReset({ filteredHistory, setSelectedIndex });
 
-  useSearchFetchTrigger({ debouncedSearch, isComposing, typeFilter, fetchHistory });
+  useSearchFetchTrigger({ debouncedSearch, isComposing, typeFilter, fetchHistory, showTagManager: effectiveShowTagManager });
 
   useScrollToSelection({
     filteredHistory,

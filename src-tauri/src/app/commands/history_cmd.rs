@@ -5,7 +5,7 @@ use crate::error::{AppError, AppResult};
 use crate::infrastructure::repository::clipboard_repo::ClipboardRepository;
 use crate::infrastructure::repository::tag_repo::TagRepository;
 use crate::services::clipboard::{
-    build_entry_preview, derive_rich_text_content, truncate_html_for_preview,
+    build_entry_preview, derive_rich_text_content, truncate_entry_for_ui,
 };
 use tauri::{AppHandle, Emitter, State};
 
@@ -20,6 +20,19 @@ fn normalize_rich_text_item_content(item: &mut ClipboardEntry) {
     }
 }
 
+fn history_row_for_ui(mut item: ClipboardEntry) -> ClipboardEntry {
+    normalize_rich_text_item_content(&mut item);
+    let mut item = truncate_entry_for_ui(item);
+    if crate::database::is_text_type(&item.content_type) {
+        item.preview = build_entry_preview(
+            &item.content_type,
+            &item.content,
+            item.html_content.as_deref(),
+        );
+    }
+    item
+}
+
 #[tauri::command(async)]
 pub fn get_clipboard_history(
     state: State<'_, DbState>,
@@ -28,6 +41,9 @@ pub fn get_clipboard_history(
     offset: i32,
     content_type: Option<String>,
 ) -> AppResult<Vec<ClipboardEntry>> {
+    if limit <= 0 {
+        return Ok(Vec::new());
+    }
     // 1. Get history from repository
     let mut history = state
         .repo
@@ -64,42 +80,7 @@ pub fn get_clipboard_history(
         history.truncate(limit as usize);
     }
 
-    // 5. Truncate content for UI performance
-    for item in &mut history {
-        normalize_rich_text_item_content(item);
-
-        if (item.content_type == "text"
-            || item.content_type == "code"
-            || item.content_type == "url"
-            || item.content_type == "rich_text")
-            && item.content.chars().count() > 2000
-        {
-            item.content = format!(
-                "{}... [Truncated for speed]",
-                item.content.chars().take(2000).collect::<String>()
-            );
-        }
-
-        if let Some(ref html) = item.html_content {
-            if html.chars().count() > 5000 {
-                item.html_content = truncate_html_for_preview(html);
-            }
-        }
-
-        if item.content_type == "text"
-            || item.content_type == "code"
-            || item.content_type == "url"
-            || item.content_type == "rich_text"
-        {
-            item.preview = build_entry_preview(
-                &item.content_type,
-                &item.content,
-                item.html_content.as_deref(),
-            );
-        }
-    }
-
-    Ok(history)
+    Ok(history.into_iter().map(history_row_for_ui).collect())
 }
 
 #[tauri::command(async)]
@@ -120,7 +101,7 @@ pub fn search_clipboard_history(
     let session_items = session.inner().0.lock()
         .map_err(|e| AppError::from(e.to_string()))?
         .iter().cloned().collect::<Vec<_>>();
-    let mut history = if let Some(extensions) = file_extensions.filter(|value| !value.is_empty()) {
+    let history = if let Some(extensions) = file_extensions.filter(|value| !value.is_empty()) {
         state.repo.search_file_page(&search_term, is_tag_only, &extensions, limit as usize, offset.unwrap_or(0), &session_items)?
     } else if is_tag_only {
         state.repo.search_tag_page(
@@ -128,11 +109,15 @@ pub fn search_clipboard_history(
             content_type.as_deref(), &session_items,
         )?
     } else {
-        let mut results = state.repo.search(&search_term, limit, false)?;
+        let mut results = state.repo.search(&search_term, limit, false, content_type.as_deref())?;
         let term = search_term.trim().to_lowercase();
         for item in session_items.iter().rev() {
+            if content_type.as_deref().is_some_and(|kind| kind != item.content_type) {
+                continue;
+            }
             let matches = item.content.to_lowercase().contains(&term)
                 || item.source_app.to_lowercase().contains(&term)
+                || item.note.to_lowercase().contains(&term)
                 || item.tags.iter().any(|t| t.to_lowercase().contains(&term));
             if matches && !results.iter().any(|h| h.id == item.id && item.id != 0) {
                 results.push(item.clone());
@@ -143,41 +128,7 @@ pub fn search_clipboard_history(
         results
     };
 
-    for item in &mut history {
-        normalize_rich_text_item_content(item);
-
-        if (item.content_type == "text"
-            || item.content_type == "code"
-            || item.content_type == "url"
-            || item.content_type == "rich_text")
-            && item.content.chars().count() > 2000
-        {
-            item.content = format!(
-                "{}... [Truncated for speed]",
-                item.content.chars().take(2000).collect::<String>()
-            );
-        }
-
-        if let Some(ref html) = item.html_content {
-            if html.chars().count() > 5000 {
-                item.html_content = truncate_html_for_preview(html);
-            }
-        }
-
-        if item.content_type == "text"
-            || item.content_type == "code"
-            || item.content_type == "url"
-            || item.content_type == "rich_text"
-        {
-            item.preview = build_entry_preview(
-                &item.content_type,
-                &item.content,
-                item.html_content.as_deref(),
-            );
-        }
-    }
-
-    Ok(history)
+    Ok(history.into_iter().map(history_row_for_ui).collect())
 }
 
 #[tauri::command(async)]

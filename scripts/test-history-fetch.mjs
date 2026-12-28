@@ -12,6 +12,15 @@ vm.runInNewContext(ts.transpileModule(
 const source = readFileSync(new URL('../src/shared/hooks/useHistoryFetch.ts', import.meta.url), 'utf8');
 const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
 const entry = id => ({ id, timestamp: id, content_type: 'text', is_pinned: false, content: 'hello', tags: [] });
+{
+  const h = harness(' TailWord ', { typeFilter: 'text' });
+  const pending = h.api.fetchHistory(true);
+  assert.equal(h.requests[0].args.contentType, 'text');
+  h.requests[0].resolve([{ ...entry(1), content: '文'.repeat(2000) + '... [Truncated for speed]' }, entry(2)]);
+  await pending;
+  assert.equal(h.state.history[0].truncatedMatch, 'tailword');
+  assert.equal(h.state.history[1].truncatedMatch, undefined);
+}
 function harness(search = '', overrides = {}) {
   const state = { history: [entry(1)], offset: 1, more: true, loading: false };
   const requests = [], cleanups = [], writes = [];

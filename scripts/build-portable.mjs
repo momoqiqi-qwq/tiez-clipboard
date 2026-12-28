@@ -15,7 +15,8 @@
  *   node scripts/build-portable.mjs --no-zip     # 只构建 + 校验（本地换 exe 用得上）
  */
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -25,7 +26,6 @@ const hasFlag = (name) => argv.includes(name);
 
 const isWindows = process.platform === "win32";
 const exeName = isWindows ? "tiez-app.exe" : "tiez-app";
-const packageName = isWindows ? "TieZ.exe" : "TieZ";
 const exePath = join(repoRoot, "src-tauri", "target", "release", exeName);
 const outDir = join(repoRoot, "artifacts", "portable");
 const zipPath = join(outDir, "tiez-portable.zip");
@@ -46,7 +46,6 @@ const run = (command, args) => {
   const result = spawnSync(command, args, {
     cwd: repoRoot,
     stdio: "inherit",
-    shell: isWindows,
   });
   if (result.error) fail(`${command} 启动失败：${result.error.message}`);
   if (result.status !== 0) fail(`${command} 退出码 ${result.status}`);
@@ -54,7 +53,8 @@ const run = (command, args) => {
 
 if (!hasFlag("--skip-build")) {
   // `tauri build` 会自动跑 beforeBuildCommand = `npm run build`（前端）。
-  run("npx", ["tauri", "build", "--features", "portable", "--no-bundle"]);
+  const cli = fileURLToPath(import.meta.resolve("@tauri-apps/cli/tauri.js"));
+  run(process.execPath, [cli, "build", "--features", "portable", "--no-bundle"]);
 }
 
 if (!existsSync(exePath)) {
@@ -62,7 +62,7 @@ if (!existsSync(exePath)) {
 }
 
 const exeStat = statSync(exePath);
-const bytes = readFileSync(exePath).toString("latin1");
+const bytes = readFileSync(exePath);
 const hasFrontend = bytes.includes(FRONTEND_MARKER);
 const hasFts = bytes.includes(FTS_MARKER);
 
@@ -93,25 +93,42 @@ if (!isWindows) {
   process.exit(0);
 }
 
-const staging = join(outDir, "staging");
-rmSync(staging, { recursive: true, force: true });
-mkdirSync(staging, { recursive: true });
-copyFileSync(exePath, join(staging, packageName));
-
-rmSync(zipPath, { force: true });
-const compress = spawnSync(
-  "powershell",
-  [
-    "-NoProfile",
-    "-Command",
-    `Compress-Archive -Path '${join(staging, packageName)}' -DestinationPath '${zipPath}' -Force`,
-  ],
-  { stdio: "inherit" }
-);
-rmSync(staging, { recursive: true, force: true });
-
-if (compress.status !== 0 || !existsSync(zipPath)) {
-  fail("Compress-Archive 打包失败");
+// Create the final entry directly, without staging copies or interpolating
+// filesystem paths into PowerShell. Keep the last good archive on failure.
+mkdirSync(outDir, { recursive: true });
+const tempZip = join(outDir, `.tiez-${process.pid}.zip`);
+const zipScript = `
+  $ErrorActionPreference = "Stop"
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+  $zip = [IO.Compression.ZipFile]::Open($env:TIEZ_ZIP_TEMP, "Create")
+  try {
+    [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $env:TIEZ_ZIP_SOURCE, "TieZ.exe")
+  } finally { $zip.Dispose() }
+  $zip = [IO.Compression.ZipFile]::OpenRead($env:TIEZ_ZIP_TEMP)
+  try {
+    if ($zip.Entries.Count -ne 1 -or $zip.Entries[0].FullName -ne "TieZ.exe") { throw "Unexpected ZIP entries" }
+    $stream = $zip.Entries[0].Open()
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { $hash = [BitConverter]::ToString($sha.ComputeHash($stream)).Replace("-", "") }
+    finally { $sha.Dispose(); $stream.Dispose() }
+    if ($hash -ne $env:TIEZ_ZIP_HASH) { throw "ZIP content mismatch" }
+  } finally { $zip.Dispose() }
+`;
+try {
+  const result = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", zipScript], {
+    stdio: "inherit",
+    env: {
+      ...process.env,
+      TIEZ_ZIP_SOURCE: exePath,
+      TIEZ_ZIP_TEMP: tempZip,
+      TIEZ_ZIP_HASH: createHash("sha256").update(bytes).digest("hex"),
+    },
+  });
+  if (result.error) throw result.error;
+  if (result.status !== 0) throw new Error("便携版压缩或校验失败");
+  renameSync(tempZip, zipPath);
+} finally {
+  rmSync(tempZip, { force: true });
 }
 
 log(`✓ 便携版: ${zipPath} (${(statSync(zipPath).size / 1024 / 1024).toFixed(1)} MB)`);

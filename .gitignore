@@ -39,6 +39,7 @@ docs/CLOUD-SYNC-IMPLEMENTATION.md
 artifacts/
 .dsh-artifacts/
 .workbuddy/
+.workbuddy-ai/
 tmp/
 conflicts.txt
 git_graph.txt

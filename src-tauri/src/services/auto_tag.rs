@@ -18,11 +18,11 @@ const CATEGORY_PRIORITY: &[&str] = &["apikey", "手机号", "邮箱", "网盘", 
 pub const COMPOSITION_TAGS: &[&str] = &["纯数字", "纯字母", "数字字母"];
 
 /// Shape tags describe *what kind of text* the entry is, independent of the
-/// category/composition buckets above: a long document, an AI prompt and a
-/// pasted folder address are identified here so they can be filtered
+/// category/composition buckets above: a long document, an AI prompt, a pasted
+/// folder address or a run of emoji are identified here so they can be filtered
 /// ("tag:长文本") instead of hunted for by keyword. Like composition tags they
 /// only group — they never imply "sensitive" and never trigger encryption.
-pub const SHAPE_TAGS: &[&str] = &["长文本", "AI提示词", "文件夹地址"];
+pub const SHAPE_TAGS: &[&str] = &["长文本", "AI提示词", "文件夹地址", "emoji"];
 
 /// Content at least this many characters (CJK characters, not bytes) counts as
 /// 长文本. Ordinary clipboard text — a sentence, a token, a path — stays far
@@ -296,35 +296,248 @@ fn prompt_structure_re() -> &'static Regex {
 
 /// Share of CJK characters and whitespace: prose has one or the other, while
 /// base64 blobs, hashes and minified JSON have neither.
-fn prose_share(text: &str) -> (usize, usize) {
-    let mut total = 0usize;
+fn has_prose(text: &str, total: usize) -> bool {
     let mut cjk = 0usize;
     let mut spaces = 0usize;
+    // Once either threshold is reached, the remaining text cannot change it.
+    let min_cjk = total.div_ceil(25);
+    let min_spaces = (2 * total).div_ceil(25);
     for ch in text.chars() {
-        total += 1;
         if ('\u{3400}'..='\u{9fff}').contains(&ch) || ('\u{f900}'..='\u{faff}').contains(&ch) {
             cjk += 1;
+            if cjk >= min_cjk {
+                return true;
+            }
         } else if ch.is_whitespace() {
             spaces += 1;
+            if spaces >= min_spaces {
+                return true;
+            }
         }
     }
-    if total == 0 {
-        return (0, 0);
-    }
-    (cjk * 100 / total, spaces * 100 / total)
+    false
 }
 
 /// Long *text*: enough characters that the entry is a document rather than a
 /// one-liner, and written as prose rather than a single opaque token.
-fn is_long_text(trimmed: &str, content_type: &str) -> bool {
-    if !matches!(content_type, "text" | "rich_text" | "code") {
+fn is_long_text(trimmed: &str, content_type: &str, total: usize) -> bool {
+    matches!(content_type, "text" | "rich_text" | "code")
+        && total >= LONG_TEXT_MIN_CHARS
+        && has_prose(trimmed, total)
+}
+
+/// Longest run of emoji still tagged as an emoji entry. A page of decorative
+/// glyphs is a design asset, not something pasted to be reused as emoji.
+const EMOJI_MAX_CHARS: usize = 200;
+
+/// Longest kaomoji still tagged as an emoji entry. A face is a handful of
+/// glyphs; anything longer is ASCII art or a diagram and belongs in no bucket.
+const KAOMOJI_MAX_CHARS: usize = 32;
+
+/// Blocks whose default presentation is already a picture: 😀 🚀 🫠 and every
+/// flag. Deliberately range-based — enumerating every code point would need a
+/// Unicode table that ages badly, while these blocks cover the whole modern set.
+///
+/// ⬅ ⬆ ⬇ (U+2B05–2B07) are the exception: Unicode ships them as text and every
+/// other arrow needs U+FE0F, so a bare "⬆" pasted as layout stays untagged while
+/// "⬆️" is an emoji.
+fn is_emoji_pictograph(ch: char) -> bool {
+    let c = ch as u32;
+    if (0x1F000..=0x1FAFF).contains(&c) {
+        // emoticons, pictographs, transport, supplemental, extended-A, flags,
+        // playing cards, mahjong, enclosed alphanumerics
+        return true;
+    }
+    if (0x2B00..=0x2BFF).contains(&c) {
+        // misc symbols and arrows (⭐ ⬛ ⬜ ⭕ ⬆️)
+        return !(0x2B05..=0x2B07).contains(&c);
+    }
+    is_default_emoji(ch)
+}
+
+/// Symbols that draw a picture without U+FE0F — the Unicode
+/// `Emoji_Presentation=Yes` set, plus the handful every platform already paints
+/// in colour (☀ ☕ ✈ ✔ ❤). Without this, "✅" — the most-pasted check mark there
+/// is — would need a variation selector that nobody types.
+///
+/// Everything else in the symbol blocks still needs U+FE0F, so "★☆", "→→→" and
+/// "■■■" stay punctuation rather than turning into emoji.
+fn is_default_emoji(ch: char) -> bool {
+    matches!(ch as u32,
+        0x231A | 0x231B | 0x23E9..=0x23EC | 0x23F0 | 0x23F3 | 0x23F8..=0x23FA
+        | 0x25AA | 0x25AB | 0x25B6 | 0x25C0 | 0x25FB..=0x25FE
+        | 0x2600..=0x2604 | 0x260E | 0x2611 | 0x2614 | 0x2615 | 0x2618 | 0x261D
+        | 0x2620 | 0x2622 | 0x2623 | 0x2626 | 0x262A | 0x262E | 0x262F
+        | 0x2638..=0x263A | 0x2640 | 0x2642 | 0x2648..=0x2653 | 0x265F
+        | 0x2660 | 0x2663 | 0x2665 | 0x2666 | 0x2668 | 0x267B | 0x267E | 0x267F
+        | 0x2692..=0x2697 | 0x2699 | 0x269B | 0x269C
+        | 0x26A0 | 0x26A1 | 0x26A7 | 0x26AA | 0x26AB | 0x26B0 | 0x26B1
+        | 0x26BD | 0x26BE | 0x26C4 | 0x26C5 | 0x26C8 | 0x26CE | 0x26CF | 0x26D1
+        | 0x26D3 | 0x26D4 | 0x26E9 | 0x26EA | 0x26F0..=0x26F5 | 0x26F7..=0x26FA | 0x26FD
+        | 0x2702 | 0x2705 | 0x2708..=0x270D | 0x270F | 0x2712 | 0x2714 | 0x2716
+        | 0x271D | 0x2721 | 0x2728 | 0x2733 | 0x2734 | 0x2744 | 0x2747
+        | 0x274C | 0x274E | 0x2753..=0x2755 | 0x2757 | 0x2763 | 0x2764
+        | 0x2795..=0x2797 | 0x27A1 | 0x27B0 | 0x27BF
+    )
+}
+
+/// Blocks that default to *text* and only render as a picture with U+FE0F:
+/// "⚠️", "↔️", "⏯", "™️", "Ⓜ️", "⬆️". A bare "→" or "■" is layout punctuation,
+/// not emoji, so these only count inside an explicit emoji presentation.
+fn is_text_default_emoji(ch: char) -> bool {
+    matches!(ch as u32,
+        0x2600..=0x27BF     // misc symbols + dingbats (☀ ✅ ✈)
+        | 0x2190..=0x21FF   // arrows (↔️ ↕️)
+        | 0x2300..=0x23FF   // ⌚ ⏰ ⏳ ⏯
+        | 0x24C2            // Ⓜ
+        | 0x25A0..=0x25FF   // geometric shapes (▶ ■ ◼)
+        | 0x2900..=0x297F   // supplemental arrows (⤴ ⤵)
+        | 0x2B05..=0x2B07   // ⬅ ⬆ ⬇
+        | 0x00A9 | 0x00AE | 0x203C | 0x2049 | 0x2122 | 0x2139
+        | 0x3030 | 0x303D | 0x3297 | 0x3299
+    )
+}
+
+/// Zero-width joiner, variation selectors, the combining keycap and the tag
+/// characters that spell subdivision flags (🏴󠁧󠁢󠁳󠁣󠁴󠁿): glue, never content.
+fn is_emoji_joiner(ch: char) -> bool {
+    matches!(ch as u32,
+        0x200D              // zero-width joiner (👨‍👩‍👧‍👦, 🧑‍🚀)
+        | 0xFE00..=0xFE0F   // variation selectors VS1–VS16 (❤️, 😀︎)
+        | 0x20E3            // combining enclosing keycap (1️⃣)
+        | 0xE0020..=0xE007F // tag characters (🏴󠁧󠁢󠁳󠁣󠁴󠁿 🏴󠁧󠁢󠁷󠁬󠁳󠁿)
+    )
+}
+
+/// Emoji-only content: after dropping whitespace, every character is a picture,
+/// a joiner, or part of a keycap sequence — and at least one picture is present.
+///
+/// "🎉 新年快乐 🎉" stays untagged on purpose: that is a sentence with
+/// decoration, and bucketing it as emoji would bury the real emoji pastes.
+fn is_emoji_only(trimmed: &str, content_type: &str) -> bool {
+    if !matches!(content_type, "text" | "rich_text") {
         return false;
     }
-    if trimmed.chars().count() < LONG_TEXT_MIN_CHARS {
+    // Stop at the first non-emoji or the size cap. A selector belongs to
+    // its own base, never to every arrow or digit elsewhere in the string.
+    let mut chars = trimmed.chars().filter(|c| !c.is_whitespace()).peekable();
+    let mut count = 0;
+    let mut picture = false;
+    while let Some(ch) = chars.next() {
+        count += 1;
+        if count > EMOJI_MAX_CHARS {
+            return false;
+        }
+        if ch.is_ascii_digit() || matches!(ch, '#' | '*') {
+            if chars.next_if_eq(&'\u{FE0F}').is_some() {
+                count += 1;
+            }
+            count += 1;
+            if count > EMOJI_MAX_CHARS || chars.next() != Some('\u{20E3}') {
+                return false;
+            }
+        } else if is_emoji_joiner(ch) {
+            if !picture || ch == '\u{20E3}' {
+                return false;
+            }
+            continue;
+        } else if !is_emoji_pictograph(ch)
+            && !(is_text_default_emoji(ch) && chars.peek() == Some(&'\u{FE0F}'))
+        {
+            return false;
+        }
+        picture = true;
+    }
+    picture
+}
+
+/// Characters a kaomoji is built from: brackets, punctuation, kana, Hangul
+/// jamo, Thai/Arabic/Hebrew marks, box drawing, geometric shapes, math and
+/// arrows — everything a face is drawn with, and nothing a sentence is written
+/// with. Latin letters, ASCII digits, full-width alphanumerics and CJK
+/// ideographs are rejected outright, which is what keeps "(a)", "（1）" and
+/// "【重要】" out of the bucket.
+fn is_kaomoji_char(ch: char) -> bool {
+    if ch.is_ascii_alphanumeric() {
         return false;
     }
-    let (cjk, spaces) = prose_share(trimmed);
-    cjk >= 4 || spaces >= 8
+    matches!(ch as u32,
+        0x0021..=0x002F | 0x003A..=0x0040 | 0x005B..=0x0060 | 0x007B..=0x007E // ASCII punctuation
+        | 0x00A1..=0x00BF | 0x00D7 | 0x00F7          // ¯ ° ´ × ÷
+        | 0x0300..=0x036F                            // combining marks ̀ ́ ̂
+        | 0x0370..=0x03FF                            // Greek ω Σ
+        | 0x0590..=0x05FF | 0x0600..=0x06FF          // Hebrew / Arabic و
+        | 0x0E00..=0x0E7F                            // Thai ๑
+        | 0x1100..=0x11FF | 0x3130..=0x318F          // Hangul jamo ㅂ
+        | 0x2000..=0x206F                            // general punctuation • ‿ ‥
+        | 0x2070..=0x209F                            // super/subscript
+        | 0x20A0..=0x20CF                            // currency signs
+        | 0x2100..=0x214F                            // letterlike ™ №
+        | 0x2190..=0x21FF | 0x2900..=0x297F          // arrows
+        | 0x2200..=0x22FF                            // math operators
+        | 0x2300..=0x23FF                            // technical ⌒
+        | 0x2500..=0x257F                            // box drawing ┻ ━ ╯ ╰
+        | 0x25A0..=0x25FF                            // geometric shapes □ ● ▲
+        | 0x2600..=0x27BF                            // misc symbols ✧ ♪
+        | 0x2B00..=0x2BFF
+        | 0x2E00..=0x2E7F                            // supplemental punctuation
+        | 0x3000..=0x303F                            // CJK punctuation 、。「」
+        | 0x3040..=0x30FF                            // kana ツ ノ ヽ ・
+        | 0x31F0..=0x31FF
+        | 0xFE10..=0xFE1F | 0xFE30..=0xFE4F          // vertical forms ︵ ︶
+        | 0xFF01..=0xFF0F | 0xFF1A..=0xFF20 | 0xFF3B..=0xFF40 | 0xFF5B..=0xFF65 | 0xFFE0..=0xFFE6 // ＜（＾－＾）
+        | 0xFF61..=0xFF9F                            // halfwidth katakana ﾉ ﾟ
+        | 0x1F000..=0x1FAFF                          // emoji mixed into a face
+    )
+}
+
+/// Structure a kaomoji cannot do without: the brackets around the face, the
+/// arms (¯ ︵ ノ ╯), or the shape the face is drawn on (□ ● ┻). A bare "---" or
+/// "***" is punctuation, not a face.
+fn has_kaomoji_structure(ch: char) -> bool {
+    matches!(ch as u32,
+        0x0028 | 0x0029 | 0x005B | 0x005D | 0x007B | 0x007D | 0x003C | 0x003E // ( ) [ ] { } < >
+        | 0x005E | 0x0060 | 0x00AF | 0x00B0 | 0x00B4 | 0x2022 | 0x30FB       // ^ ` ¯ ° ´ • ・
+        | 0x2500..=0x257F                                                     // box drawing ┻ ━ ╯ ╰
+        | 0x25A0..=0x25FF                                                     // □ ● ▲
+        | 0xFE35..=0xFE4F                                                     // ︵ ︶
+        | 0xFF08 | 0xFF09 | 0xFF3B | 0xFF3D | 0xFF5B | 0xFF5D | 0xFF1C | 0xFF1E // （）【】｛｝＜＞
+        | 0xFF61..=0xFF9F                                                     // ﾉ ﾟ
+        | 0x3040..=0x30FF                                                     // ノ ヽ ツ
+    )
+}
+
+/// Kaomoji: a face drawn from punctuation — `＜（＾－＾）＞`, `(╯°□°）╯︵ ┻━┻`,
+/// `¯\_(ツ)_/¯`, `(´・ω・`)`. Shares the "emoji" tag with picture emoji: both
+/// are expressions someone pasted to reuse, not text to read.
+///
+/// Every character has to be drawing material and at least one has to be
+/// structure, so prose that merely contains a bracket never qualifies.
+fn looks_like_kaomoji(trimmed: &str, content_type: &str) -> bool {
+    if !matches!(content_type, "text" | "rich_text") {
+        return false;
+    }
+    let mut structure = false;
+    let mut has_bracket = false;
+    let mut has_feature = false;
+    let mut face = false;
+    let mut len = 0;
+    for ch in trimmed.chars().filter(|c| !c.is_whitespace()) {
+        len += 1;
+        if len > KAOMOJI_MAX_CHARS || !is_kaomoji_char(ch) {
+            return false;
+        }
+        structure |= has_kaomoji_structure(ch);
+        // A geometric separator, empty brackets or plain kana aren't faces.
+        if matches!(ch, '(' | ')' | '[' | ']' | '{' | '}' | '（' | '）' | '［' | '］') {
+            has_bracket = true;
+        } else {
+            has_feature = true;
+        }
+        face |= matches!(ch, '^' | '＾' | '°' | '・' | '•' | 'ω' | '¯' | '￣'
+            | '´' | '｀' | '▽' | '∀' | '◕' | '；' | '≧' | '≦' | '╯' | '╰');
+    }
+    len >= 2 && structure && (face || (has_bracket && has_feature) || trimmed == "＞＜")
 }
 
 /// Heuristic: does this read like a prompt written *for* a model?
@@ -334,28 +547,28 @@ fn is_long_text(trimmed: &str, content_type: &str) -> bool {
 /// needs a role assignment, or an ask in its opening stretch followed by several
 /// imperative verbs, or imperative verbs plus the section/bullet layout that
 /// prompts tend to have. Answers and docs say 请/不要 halfway down the page.
-fn looks_like_ai_prompt(trimmed: &str, content_type: &str) -> bool {
+fn looks_like_ai_prompt(trimmed: &str, content_type: &str, total: usize) -> bool {
     if !matches!(content_type, "text" | "rich_text") {
         return false;
     }
-    let total = trimmed.chars().count();
     if !(PROMPT_MIN_CHARS..=PROMPT_MAX_CHARS).contains(&total) {
         return false;
     }
-    let sample: String = trimmed.chars().take(PROMPT_SCAN_MAX_CHARS).collect();
-    if prompt_self_reference_re().is_match(&sample) {
+    let prefix = |n| trimmed.char_indices().nth(n).map_or(trimmed, |(i, _)| &trimmed[..i]);
+    let sample = prefix(PROMPT_SCAN_MAX_CHARS);
+    if prompt_self_reference_re().is_match(sample) {
         return true;
     }
-    let opening: String = sample.chars().take(PROMPT_OPENING_SCAN_CHARS).collect();
-    if !prompt_instruction_re().is_match(&opening) {
+    if !prompt_instruction_re().is_match(prefix(PROMPT_OPENING_SCAN_CHARS)) {
         return false;
     }
-    let instructions = prompt_instruction_re().find_iter(&sample).count();
-    if instructions == 0 {
-        return false;
+    let instructions = prompt_instruction_re().find_iter(sample).take(4).count();
+    match instructions {
+        0 => false,
+        1 => prompt_structure_re().find_iter(sample).nth(1).is_some(),
+        2 | 3 => prompt_structure_re().is_match(sample),
+        _ => true,
     }
-    let structure = prompt_structure_re().find_iter(&sample).count();
-    instructions >= 4 || (instructions >= 2 && structure >= 1) || (instructions >= 1 && structure >= 2)
 }
 
 /// Characters that never appear in a Windows path (the shell reserves them),
@@ -433,8 +646,8 @@ fn posix_absolute(text: &str) -> bool {
 /// Explored via Explorer's "copy as path", a terminal pwd, or a dev tool that
 /// prints a directory. Judged on the entire trimmed content, never on a path
 /// inside a paragraph: a document that merely mentions one is a document.
-fn looks_like_folder_path(text: &str) -> bool {
-    if text.chars().count() > FOLDER_PATH_MAX_CHARS {
+fn looks_like_folder_path(text: &str, total: usize) -> bool {
+    if total > FOLDER_PATH_MAX_CHARS {
         return false;
     }
     // One line, no tabs: a break means prose, a log, or a list of locations.
@@ -443,8 +656,7 @@ fn looks_like_folder_path(text: &str) -> bool {
     }
     // A scheme makes it a link, not a local folder — "file:///D:/x" included,
     // since the 网站/网盘 buckets own those.
-    let lower = text.to_ascii_lowercase();
-    if lower.contains("://") || lower.starts_with("file:") {
+    if text.contains("://") || text.get(..5).is_some_and(|s| s.eq_ignore_ascii_case("file:")) {
         return false;
     }
     windows_absolute(text) || unc_absolute(text) || posix_absolute(text)
@@ -452,14 +664,18 @@ fn looks_like_folder_path(text: &str) -> bool {
 
 fn shape_tags(trimmed: &str, content_type: &str) -> Vec<&'static str> {
     let mut tags = Vec::new();
-    if is_long_text(trimmed, content_type) {
+    let total = trimmed.chars().count();
+    if is_long_text(trimmed, content_type, total) {
         tags.push("长文本");
     }
-    if looks_like_ai_prompt(trimmed, content_type) {
+    if looks_like_ai_prompt(trimmed, content_type, total) {
         tags.push("AI提示词");
     }
-    if looks_like_folder_path(trimmed) {
+    if looks_like_folder_path(trimmed, total) {
         tags.push("文件夹地址");
+    }
+    if is_emoji_only(trimmed, content_type) || looks_like_kaomoji(trimmed, content_type) {
+        tags.push("emoji");
     }
     tags
 }
@@ -472,8 +688,8 @@ fn shape_tags(trimmed: &str, content_type: &str) -> Vec<&'static str> {
 /// composition tag (see `classify_composition_tag`) — the two groups are
 /// disjoint by design.
 ///
-/// Shape tags ("长文本" / "AI提示词", see `SHAPE_TAGS`) are independent of those
-/// buckets and stack on top of them.
+/// Shape tags ("长文本" / "AI提示词" / "文件夹地址" / "emoji", see `SHAPE_TAGS`)
+/// are independent of those buckets and stack on top of them.
 pub fn classify_auto_tags(content: &str, content_type: &str) -> Vec<String> {
     let trimmed = content.trim();
     if trimmed.is_empty() || trimmed.starts_with("data:") {
@@ -756,7 +972,7 @@ mod tests {
         assert_eq!(tags(r"C:\Users\me\Desktop\tiez", "text"), vec!["文件夹地址"]);
         assert_eq!(tags("D:/code/app", "text"), vec!["文件夹地址"]);
         assert_eq!(
-            tags(r"E:\E-Develop-Project\tiez-clipboard-master\src-tauri", "text"),
+            tags(r"D:\Projects\clipboard-app\src-tauri", "text"),
             vec!["文件夹地址"]
         );
 
@@ -808,6 +1024,143 @@ mod tests {
     }
 
     #[test]
+    fn classifies_emoji_only_content() {
+        assert_eq!(tags("😀", "text"), vec!["emoji"]);
+        assert_eq!(tags("🎉🎉🎉", "text"), vec!["emoji"]);
+        // ZWJ 家庭序列、肤色修饰、旗帜、keycap 都算单个表情
+        assert_eq!(tags("👨‍👩‍👧‍👦", "text"), vec!["emoji"]);
+        assert_eq!(tags("👍🏽", "text"), vec!["emoji"]);
+        assert_eq!(tags("🇨🇳", "text"), vec!["emoji"]);
+        assert_eq!(tags("1️⃣", "text"), vec!["emoji"]);
+        assert_eq!(tags("1️⃣2️⃣", "text"), vec!["emoji"]);
+        assert_eq!(tags("❤️", "text"), vec!["emoji"]);
+        // 默认就是彩色呈现的符号：不需要 U+FE0F
+        for bare in ["✅", "❌", "✨", "⭐", "☕", "⚡", "✔", "❤", "❗", "➕", "⌚"] {
+            assert_eq!(tags(bare, "text"), vec!["emoji"], "{bare}");
+        }
+        // 空白与换行不参与判定
+        assert_eq!(tags("😂 \n 😂", "text"), vec!["emoji"]);
+        // 只分组，不加密：表情不是密钥
+        assert!(!tags("😀😀", "text").iter().any(|t| t == "sensitive"));
+    }
+
+    /// 覆盖度：Unicode 里每一类 emoji 都要能被认出来，别只认黄色笑脸。
+    #[test]
+    fn covers_the_whole_emoji_set() {
+        for e in [
+            // 笑脸与情绪
+            "😀", "🥹", "🫠", "🫨", "😮‍💨",
+            // 手势、职业、牵手（ZWJ 序列 + 肤色）
+            "👍🏽", "👩🏽‍💻", "🧑‍🚀", "🧑‍🤝‍🧑",
+            // 动物、食物、交通、物品
+            "🐶", "🦄", "🪿", "🦩", "🍜", "🧋", "🚀", "🛸", "🎧",
+            // 麻将 / 扑克 / 花色
+            "🀄", "🃏", "🎴",
+            // 符号与状态
+            "⭐", "⬛", "⭕", "❗", "✅", "❌",
+            // 国旗（区域指示符）
+            "🇨🇳", "🇯🇵", "🇺🇳",
+            // 带 VS16 的符号、心形火焰、彩虹旗
+            "❤️‍🔥", "🏳️‍🌈", "☺️", "Ⓜ️", "⬆️", "⚠️",
+            // keycap
+            "1️⃣",
+        ] {
+            assert_eq!(tags(e, "text"), vec!["emoji"], "{e}");
+        }
+
+        // 苏格兰旗：🏴 + 7 个 tag 字符，肉眼看不见，必须靠转义写
+        let scotland = "\u{1F3F4}\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}";
+        assert_eq!(tags(scotland, "text"), vec!["emoji"]);
+    }
+
+    #[test]
+    fn rejects_emoji_lookalikes() {
+        let no_emoji = |content: &str, content_type: &str| {
+            let result = tags(content, content_type);
+            assert!(
+                !result.iter().any(|t| t == "emoji"),
+                "unexpected emoji for {:?}: {:?}",
+                content,
+                result
+            );
+        };
+
+        // 表情只是装饰，正文才是内容
+        no_emoji("🎉 新年快乐 🎉", "text");
+        no_emoji("hello 😀", "text");
+        no_emoji("好的👌明天见", "text");
+        // 代码里的表情不算内容形态
+        no_emoji("😀😀", "code");
+        // 纯数字仍是「纯数字」，不该顺带进表情桶
+        no_emoji("123", "text");
+        no_emoji("123️⃣😀", "text");
+        no_emoji("→❤️", "text");
+        no_emoji("こんにちは", "text");
+        no_emoji("[]", "text");
+        // 没有 U+FE0F 的文本型符号是排版符号，不是表情
+        no_emoji("→→→", "text");
+        no_emoji("■■■", "text");
+        no_emoji("★☆", "text");
+        // ⬅ ⬆ ⬇ 默认文本呈现，裸箭头不算
+        no_emoji("⬆", "text");
+        no_emoji("⬇⬇", "text");
+        no_emoji("Ⓜ", "text");
+        // 超长的一页表情是素材，不是可复用表情
+        no_emoji(&"😀".repeat(201), "text");
+    }
+
+    #[test]
+    fn classifies_kaomoji_as_emoji() {
+        // 全角颜文字、日式翻桌、 shrug、泰式举手
+        for face in [
+            "＜（＾－＾）＞",
+            "(＾－＾)",
+            "(╯°□°）╯︵ ┻━┻",
+            "¯\\_(ツ)_/¯",
+            "(´・ω・`)",
+            "(๑•̀ㅂ•́)و✧",
+            "^_^",
+            "°□°",
+            "＞＜",
+        ] {
+            assert_eq!(tags(face, "text"), vec!["emoji"], "{face}");
+        }
+        // 只分组，不加密
+        assert!(!tags("(＾－＾)", "text").iter().any(|t| t == "sensitive"));
+    }
+
+    #[test]
+    fn rejects_kaomoji_lookalikes() {
+        let no_emoji = |content: &str, content_type: &str| {
+            let result = tags(content, content_type);
+            assert!(
+                !result.iter().any(|t| t == "emoji"),
+                "unexpected emoji for {:?}: {:?}",
+                content,
+                result
+            );
+        };
+
+        // 纯标点串：没有脸，也没有手臂
+        no_emoji("---", "text");
+        no_emoji("***", "text");
+        no_emoji("###", "text");
+        no_emoji("///", "text");
+        // 括号里装的是字，不是表情
+        no_emoji("(a)", "text");
+        no_emoji("（1）", "text");
+        no_emoji("【完】", "text");
+        no_emoji("(重要)", "text");
+        // 正文里夹一个括号/表情不算
+        no_emoji("这个功能(大概)下周上线", "text");
+        no_emoji("(＾－＾) 好的", "text");
+        // 代码里不参与
+        no_emoji("(＾－＾)", "code");
+        // 一长串符号是 ASCII art，不是一张脸
+        no_emoji(&"(＾－＾)".repeat(8), "text");
+    }
+
+    #[test]
     fn official_tag_detection() {
         assert!(is_official_tag("网站"));
         assert!(is_official_tag("apikey"));
@@ -822,9 +1175,11 @@ mod tests {
         assert!(is_official_tag("长文本"));
         assert!(is_official_tag("AI提示词"));
         assert!(is_official_tag("文件夹地址"));
+        assert!(is_official_tag("emoji"));
         assert!(is_system_tag("长文本"));
         assert!(is_system_tag("AI提示词"));
         assert!(is_system_tag("文件夹地址"));
+        assert!(is_system_tag("emoji"));
         assert!(!is_system_tag("sensitive"));
         assert!(!is_official_tag("cd"));
     }

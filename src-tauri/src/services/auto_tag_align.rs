@@ -16,7 +16,15 @@ use crate::services::auto_tag::{OFFICIAL_AUTO_TAGS, classify_auto_tags, is_syste
 ///     already been written by the time that tightened, so it runs again.
 /// v6: shape tag 文件夹地址 (pasted folder paths) — history captured before it
 ///     existed needs the pass to show up in the tag filter.
-const REALIGNMENT_FLAG: &str = "db.auto_tag_realignment_v6_done";
+/// v7: shape tag emoji (emoji-only pastes) — same reason as v6.
+/// v8: emoji now also covers kaomoji (＜（＾－＾）＞, (╯°□°）╯︵ ┻━┻); history
+///     captured between v7 and v8 only knew about picture emoji.
+/// v9: bare default-presentation symbols (✅ ❌ ⭐ ☕) no longer need U+FE0F,
+///     so entries that carried none of them need the pass to pick them up.
+/// v10: full emoji coverage — subdivision flags (tag characters), Ⓜ️/⬆️ style
+///     VS16 symbols, mahjong/playing cards, ZWJ professions. Entries pasted
+///     before this only matched the blocks v9 knew about.
+const REALIGNMENT_FLAG: &str = "db.auto_tag_realignment_v10_done";
 
 /// One-time realignment over the entire history: re-run classification with
 /// the current rules, add missing official tags ("sensitive" is the superset

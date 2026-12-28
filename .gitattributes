@@ -29,3 +29,8 @@
 *.exe binary
 *.so binary
 *.dylib binary
+
+# Keep local installation instructions and workstation history out of source archives.
+/agent.md export-ignore
+/.workbuddy export-ignore
+/.workbuddy-ai export-ignore

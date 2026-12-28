@@ -6,6 +6,7 @@ import {
     Clock, MousePointer2, ChevronLeft, Plus, Search, ExternalLink, CheckSquare, Copy
 } from 'lucide-react';
 import { getTagColor } from "../../../shared/lib/utils";
+import { tagEmoji } from "../../../shared/lib/tagEmoji";
 import type { ClipboardEntry } from "../../../shared/types";
 
 interface TagManagerProps {
@@ -21,11 +22,11 @@ interface TagInfo {
 // Official tags: seeded/managed by the backend, auto-assigned by content
 // classification, and protected from rename/delete in the UI.
 // 纯数字/纯字母/数字字母 are composition tags (content no category tag
-// matched); 长文本/AI提示词/文件夹地址 are shape tags that stack on any entry.
+// matched); 长文本/AI提示词/文件夹地址/emoji are shape tags that stack on any entry.
 const OFFICIAL_TAGS = [
     'sensitive', '密码', '网站', '手机号', '邮箱', 'apikey', '网盘',
     '纯数字', '纯字母', '数字字母',
-    '长文本', 'AI提示词', '文件夹地址',
+    '长文本', 'AI提示词', '文件夹地址', 'emoji',
 ];
 const isOfficialTag = (name: string) => OFFICIAL_TAGS.includes(name);
 
@@ -453,7 +454,7 @@ export default function TagManager({ t, theme }: TagManagerProps) {
                                 />
                             ) : (
                                 <>
-                                    <span className="tag-name">{tag.name}</span>
+                                    <span className="tag-name"><span className="tag-name-emoji" aria-hidden="true">{tagEmoji(tag.name)}</span>{tag.name}</span>
                                     <div className="tag-hover-actions">
                                         {!isOfficialTag(tag.name) && (
                                             <span title="重命名" onClick={(e) => {
@@ -514,7 +515,7 @@ export default function TagManager({ t, theme }: TagManagerProps) {
                 <div className="content-toolbar">
                     <div className="toolbar-left">
                         <div className="selected-tag-indicator">
-                            <span className="breadcrumb-marker">#</span>
+                            <span className="breadcrumb-marker">{selectedTag ? tagEmoji(selectedTag) : '#'}</span>
                             <span className="breadcrumb-text">{selectedTag || t('tags')}</span>
                         </div>
                         <div className="toolbar-divider" />

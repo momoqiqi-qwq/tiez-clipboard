@@ -38,6 +38,7 @@ import {
     getTagColor,
     getTagTextColor
 } from "../../../shared/lib/utils";
+import { tagEmoji } from "../../../shared/lib/tagEmoji";
 import HtmlContent from "../../../shared/components/HtmlContent";
 import { toTauriLocalImageSrc } from "../../../shared/lib/localImageSrc";
 import { getRichTextSnapshotDataUrl } from "../../../shared/lib/richTextSnapshot";
@@ -1398,6 +1399,7 @@ const ClipboardItem = ({
                             gap: '4px'
                         }}
                     >
+                        <span className="tag-chip-emoji" aria-hidden="true">{tagEmoji(tag)}</span>
                         {tag}
                         {isEditingTags && (
                             <button
@@ -1554,7 +1556,7 @@ const ClipboardItem = ({
                                                 color: fg
                                             }}
                                         >
-                                            {sTag}
+                                            {tagEmoji(sTag)} {sTag}
                                         </span>
                                     </button>
                                 );
